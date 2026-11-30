@@ -84,6 +84,45 @@ faam_io cli_faam_io(FILE *f)
     return io;
 }
 
+/* The demuxer seeks before every frame, mostly to where it already is. glibc makes a system call
+ * for each such fseeko(), and the Windows CRT one for each ftell(), so the position is tracked
+ * here. Only a stream that is never written may skip a seek: C requires a positioning call
+ * between a read and a following write. */
+static int32_t cli_io_read_input(void *user_data, void *buf, uint32_t bytes)
+{
+    cli_input *in = (cli_input *)user_data;
+    int32_t got = cli_io_read(in->f, buf, bytes);
+    if (got < 0 || (uint32_t)got < bytes) in->known = false;
+    else if (in->known) in->pos += (uint32_t)got;
+    return got;
+}
+
+static bool cli_io_seek_input(void *user_data, uint64_t offset)
+{
+    cli_input *in = (cli_input *)user_data;
+    if (in->known && in->pos == offset) return true;
+    in->known = cli_fseek(in->f, offset);
+    in->pos = offset;
+    return in->known;
+}
+
+static uint64_t cli_io_tell_input(void *user_data)
+{
+    cli_input *in = (cli_input *)user_data;
+    if (!in->known) { in->pos = cli_ftell(in->f); in->known = true; }
+    return in->pos;
+}
+
+faam_io cli_faam_input_io(cli_input *in, FILE *f)
+{
+    in->f = f;
+    in->pos = cli_ftell(f);
+    in->known = true;
+    faam_io io = { .struct_size = sizeof(faam_io), .user_data = in, .read = cli_io_read_input,
+                   .seek = cli_io_seek_input, .tell = cli_io_tell_input };
+    return io;
+}
+
 bool cli_fsize(FILE *f, uint64_t *size)
 {
 #ifdef _WIN32

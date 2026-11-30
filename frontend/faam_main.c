@@ -769,7 +769,8 @@ static int cmd_info(int argc, char **argv)
         return 1;
     }
 
-    faam_io io = cli_faam_io(f);
+    cli_input in;
+    faam_io io = cli_faam_input_io(&in, f);
 
     faam_demuxer *d = NULL;
     faam_status st = faam_demuxer_open(NULL, &io, &d);
@@ -1785,7 +1786,8 @@ static int cmd_demux(int argc, char **argv)
         return 1;
     }
 
-    faam_io io_in = cli_faam_io(fin);
+    cli_input in_state;
+    faam_io io_in = cli_faam_input_io(&in_state, fin);
 
     int ret = 1;
     FILE *fout = NULL;
@@ -2172,7 +2174,8 @@ static int cmd_chapter_export(const char *filepath, const char *output_path, boo
         return 1;
     }
 
-    faam_io io = cli_faam_io(f);
+    cli_input in;
+    faam_io io = cli_faam_input_io(&in, f);
 
     faam_demuxer *d = NULL;
     faam_status st = faam_demuxer_open(NULL, &io, &d);
