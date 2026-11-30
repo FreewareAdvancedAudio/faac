@@ -4,6 +4,11 @@ Unreleased
 	* The libfaam demuxer no longer loops forever on a file where two tracks
 	  share an ID: faad ran out of memory and faam demux wrote output without
 	  end (found by OSS-Fuzz)
+	* faam demux and mux are much faster, most of all demux on Windows and
+	  muxing to stdout: demux no longer seeks before every frame, demux and
+	  mux use larger stream buffers, a streamed fragment is held in memory
+	  instead of a temporary file, and faam reads a cheaper progress clock on
+	  Windows. Output is unchanged
 
 3.0.1 (Nov 26, 2026)
 

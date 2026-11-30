@@ -98,9 +98,8 @@ void faam_engine_stream_free(faam_engine_stream *s)
 static double progress_time(void)
 {
 #ifdef _WIN32
-    LARGE_INTEGER count, frequency;
-    if (QueryPerformanceFrequency(&frequency) && QueryPerformanceCounter(&count))
-        return (double)count.QuadPart / (double)frequency.QuadPart;
+    /* Cheap and fine enough for a row redrawn every 33 ms, as in faac and faad. */
+    return (double)GetTickCount() / 1000.0;
 #else
 #ifdef CLOCK_MONOTONIC
     struct timespec ts;
@@ -110,8 +109,8 @@ static double progress_time(void)
     struct timeval tv;
     if (gettimeofday(&tv, NULL) == 0)
         return (double)tv.tv_sec + (double)tv.tv_usec * 1e-6;
-#endif
     return (double)clock() / CLOCKS_PER_SEC;
+#endif
 }
 
 static bool report_progress(progress_callback_t progress, void *user, uint32_t frames,
