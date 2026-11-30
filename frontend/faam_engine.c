@@ -18,6 +18,74 @@
 #endif
 
 #include "faam_engine.h"
+#include "cli_io.h"
+
+static int32_t mux_stream_write(void *user, const void *data, uint32_t bytes)
+{
+    faam_engine_stream *s = (faam_engine_stream *)user;
+    uint32_t total = bytes;
+    if (s->position < s->emitted) {
+        uint64_t ignored = s->emitted - s->position;
+        if (ignored >= bytes) { s->position += bytes; return (int32_t)total; }
+        data = (const uint8_t *)data + ignored;
+        bytes -= (uint32_t)ignored;
+        s->position = s->emitted;
+    }
+    uint64_t at = s->position - s->emitted;
+    if (!cli_fseek(s->spool, at) || fwrite(data, 1, bytes, s->spool) != bytes)
+        return -1;
+    s->position += bytes;
+    uint64_t pending_end = s->position - s->emitted;
+    if (pending_end > s->pending) s->pending = pending_end;
+    return (int32_t)total;
+}
+
+static bool mux_stream_seek(void *user, uint64_t position)
+{
+    ((faam_engine_stream *)user)->position = position;
+    return true;
+}
+
+static uint64_t mux_stream_tell(void *user)
+{
+    return ((faam_engine_stream *)user)->position;
+}
+
+static bool mux_stream_flush(void *user)
+{
+    faam_engine_stream *s = (faam_engine_stream *)user;
+    if (fflush(s->spool) != 0) return false;
+    if (s->pending) {
+        if (!cli_fseek(s->spool, 0)) return false;
+        uint8_t buf[65536];
+        uint64_t left = s->pending;
+        while (left) {
+            size_t n = left < sizeof(buf) ? (size_t)left : sizeof(buf);
+            if (fread(buf, 1, n, s->spool) != n || fwrite(buf, 1, n, s->output) != n)
+                return false;
+            left -= n;
+        }
+        s->emitted += s->pending;
+        s->pending = 0;
+        FILE *old_spool = s->spool;
+        s->spool = NULL;
+        if (fclose(old_spool) != 0) return false;
+        s->spool = tmpfile();
+        if (!s->spool) return false;
+    }
+    return fflush(s->output) == 0;
+}
+
+faam_io faam_engine_stream_io(faam_engine_stream *s)
+{
+    faam_io io = { .struct_size = sizeof(io) };
+    io.user_data = s;
+    io.write = mux_stream_write;
+    io.seek = mux_stream_seek;
+    io.tell = mux_stream_tell;
+    io.flush = mux_stream_flush;
+    return io;
+}
 
 static double progress_time(void)
 {

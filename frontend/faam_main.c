@@ -269,82 +269,6 @@ static const help_group_t g_help[] = {
     {0, NULL, NULL, NULL, 0}
 };
 
-typedef struct {
-    FILE *spool;
-    FILE *output;
-    uint64_t emitted;
-    uint64_t position;
-    uint64_t pending;
-} mux_stream_output;
-
-static int32_t mux_stream_write(void *user, const void *data, uint32_t bytes)
-{
-    mux_stream_output *s = (mux_stream_output *)user;
-    uint32_t total = bytes;
-    if (s->position < s->emitted) {
-        uint64_t ignored = s->emitted - s->position;
-        if (ignored >= bytes) { s->position += bytes; return (int32_t)total; }
-        data = (const uint8_t *)data + ignored;
-        bytes -= (uint32_t)ignored;
-        s->position = s->emitted;
-    }
-    uint64_t at = s->position - s->emitted;
-    if (!cli_fseek(s->spool, at) || fwrite(data, 1, bytes, s->spool) != bytes)
-        return -1;
-    s->position += bytes;
-    uint64_t pending_end = s->position - s->emitted;
-    if (pending_end > s->pending) s->pending = pending_end;
-    return (int32_t)total;
-}
-
-static bool mux_stream_seek(void *user, uint64_t position)
-{
-    ((mux_stream_output *)user)->position = position;
-    return true;
-}
-
-static uint64_t mux_stream_tell(void *user)
-{
-    return ((mux_stream_output *)user)->position;
-}
-
-static bool mux_stream_flush(void *user)
-{
-    mux_stream_output *s = (mux_stream_output *)user;
-    if (fflush(s->spool) != 0) return false;
-    if (s->pending) {
-        if (!cli_fseek(s->spool, 0)) return false;
-        uint8_t buf[65536];
-        uint64_t left = s->pending;
-        while (left) {
-            size_t n = left < sizeof(buf) ? (size_t)left : sizeof(buf);
-            if (fread(buf, 1, n, s->spool) != n || fwrite(buf, 1, n, s->output) != n)
-                return false;
-            left -= n;
-        }
-        s->emitted += s->pending;
-        s->pending = 0;
-        FILE *old_spool = s->spool;
-        s->spool = NULL;
-        if (fclose(old_spool) != 0) return false;
-        s->spool = tmpfile();
-        if (!s->spool) return false;
-    }
-    return fflush(s->output) == 0;
-}
-
-static faam_io mux_stream_io(mux_stream_output *s)
-{
-    faam_io io = { .struct_size = sizeof(io) };
-    io.struct_size = sizeof(io);
-    io.user_data = s;
-    io.write = mux_stream_write;
-    io.seek = mux_stream_seek;
-    io.tell = mux_stream_tell;
-    io.flush = mux_stream_flush;
-    return io;
-}
-
 /* Larger than stdio's own, for fewer system calls. Static so that they outlive their streams; the
  * caller has to own them because glibc ignores the size of a NULL buffer. */
 static char g_in_buf[1 << 15], g_out_buf[1 << 15];
@@ -1245,7 +1169,7 @@ static int cmd_mux(int argc, char **argv)
     faam_muxer_config cfg;
     faam_track_config tc[FAAM_MUX_MAX_TRACKS];
     faam_io io;
-    mux_stream_output stream_output = {0};
+    faam_engine_stream stream_output = {0};
     uint32_t track_id[FAAM_MUX_MAX_TRACKS] = {0};
     uint32_t frames[FAAM_MUX_MAX_TRACKS] = {0};
     adts_info adts[FAAM_MUX_MAX_TRACKS];
@@ -1597,7 +1521,7 @@ static int cmd_mux(int argc, char **argv)
     if (out_created) setvbuf(fout, g_out_buf, _IOFBF, sizeof(g_out_buf));
 
     if (mux_stream) {
-        io = mux_stream_io(&stream_output);
+        io = faam_engine_stream_io(&stream_output);
     } else io = cli_faam_io(fout);
 
     st = faam_muxer_open(&cfg, &io, &m);
