@@ -18,7 +18,19 @@
 #endif
 
 #include "faam_engine.h"
-#include "cli_io.h"
+
+/* Doubling keeps reallocations rare; the buffer is reused from fragment to fragment. */
+static bool mux_stream_reserve(faam_engine_stream *s, size_t size)
+{
+    if (size <= s->capacity) return true;
+    size_t capacity = s->capacity ? s->capacity : 4096;
+    while (capacity < size) capacity *= 2;
+    uint8_t *grown = (uint8_t *)realloc(s->buf, capacity);
+    if (!grown) return false;
+    s->buf = grown;
+    s->capacity = capacity;
+    return true;
+}
 
 static int32_t mux_stream_write(void *user, const void *data, uint32_t bytes)
 {
@@ -32,11 +44,14 @@ static int32_t mux_stream_write(void *user, const void *data, uint32_t bytes)
         s->position = s->emitted;
     }
     uint64_t at = s->position - s->emitted;
-    if (!cli_fseek(s->spool, at) || fwrite(data, 1, bytes, s->spool) != bytes)
-        return -1;
+    /* Half of SIZE_MAX, so that doubling the capacity cannot wrap. */
+    if (at > SIZE_MAX / 2 || bytes > SIZE_MAX / 2 - at) return -1;
+    size_t end = (size_t)at + bytes;
+    if (!mux_stream_reserve(s, end)) return -1;
+    if (at > s->pending) memset(s->buf + s->pending, 0, (size_t)at - s->pending);
+    memcpy(s->buf + at, data, bytes);
     s->position += bytes;
-    uint64_t pending_end = s->position - s->emitted;
-    if (pending_end > s->pending) s->pending = pending_end;
+    if (end > s->pending) s->pending = end;
     return (int32_t)total;
 }
 
@@ -54,24 +69,10 @@ static uint64_t mux_stream_tell(void *user)
 static bool mux_stream_flush(void *user)
 {
     faam_engine_stream *s = (faam_engine_stream *)user;
-    if (fflush(s->spool) != 0) return false;
     if (s->pending) {
-        if (!cli_fseek(s->spool, 0)) return false;
-        uint8_t buf[65536];
-        uint64_t left = s->pending;
-        while (left) {
-            size_t n = left < sizeof(buf) ? (size_t)left : sizeof(buf);
-            if (fread(buf, 1, n, s->spool) != n || fwrite(buf, 1, n, s->output) != n)
-                return false;
-            left -= n;
-        }
+        if (fwrite(s->buf, 1, s->pending, s->output) != s->pending) return false;
         s->emitted += s->pending;
         s->pending = 0;
-        FILE *old_spool = s->spool;
-        s->spool = NULL;
-        if (fclose(old_spool) != 0) return false;
-        s->spool = tmpfile();
-        if (!s->spool) return false;
     }
     return fflush(s->output) == 0;
 }
@@ -85,6 +86,13 @@ faam_io faam_engine_stream_io(faam_engine_stream *s)
     io.tell = mux_stream_tell;
     io.flush = mux_stream_flush;
     return io;
+}
+
+void faam_engine_stream_free(faam_engine_stream *s)
+{
+    free(s->buf);
+    s->buf = NULL;
+    s->capacity = s->pending = 0;
 }
 
 static double progress_time(void)

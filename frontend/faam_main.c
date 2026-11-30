@@ -1508,12 +1508,11 @@ static int cmd_mux(int argc, char **argv)
         goto done;
     }
     if (mux_stream) {
-        stream_output.spool = tmpfile();
         stream_output.output = stdout;
     } else {
         fout = mux_stdout ? tmpfile() : cli_fopen(output_file, faststart ? "w+b" : "wb");
     }
-    if ((mux_stream && !stream_output.spool) || (!mux_stream && !fout)) {
+    if (!mux_stream && !fout) {
         fprintf(stderr, "Error creating %s\n", output_file);
         goto done;
     }
@@ -1594,19 +1593,9 @@ static int cmd_mux(int argc, char **argv)
         fprintf(stderr, "Error writing %s\n", output_file);
         goto done;
     }
-    if (mux_stream) {
-        if (!stream_output.spool || !cli_finish_output(&stream_output.spool)) {
-            stream_output.spool = NULL;
-            fprintf(stderr, "Error writing %s\n", output_file);
-            goto done;
-        }
-        stream_output.spool = NULL;
-    } else {
-        if (!cli_finish_output(&fout)) {
-            fprintf(stderr, "Error writing %s\n", output_file);
-            goto done;
-        }
-        fout = NULL;
+    if (!mux_stream && !cli_finish_output(&fout)) {
+        fprintf(stderr, "Error writing %s\n", output_file);
+        goto done;
     }
 
     if (g_verbose > 0)
@@ -1642,8 +1631,8 @@ done:
         if (fin[i] && fin[i] != stdin) fclose(fin[i]);
         free(vbuf_store[i]);
     }
-    if (mux_stream && stream_output.spool) fclose(stream_output.spool);
-    else if (fout) fclose(fout);
+    faam_engine_stream_free(&stream_output);
+    if (fout) fclose(fout);
     if (ret != 0 && out_created) cli_remove(output_file);
     tag_free(&tags);
     free(filtered);
