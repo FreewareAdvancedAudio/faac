@@ -25,6 +25,15 @@ def put(harness, name, data):
     (out / harness / name).write_bytes(data)
 
 
+def box(name, *body):
+    data = b''.join(body)
+    return (8 + len(data)).to_bytes(4, 'big') + name + data
+
+
+def words(*values):
+    return b''.join(v.to_bytes(4, 'big') for v in values)
+
+
 def with_mvex(m4a):
     # A trailing mvex marks the file fragmented; builds without fragment
     # support must reject it cleanly instead of misparsing the rest.
@@ -81,6 +90,25 @@ put('faam_tags', 'ossfuzz_590497771',
     b'\xff\xff\xff \xff \xff' + b' ' * 29 +
     b'\x00\x00\x02\x1ctrak\x00\x00\x00\x1ctrak' + b' ' * 20 +
     b'\x00\x00\x00\x20tref\x00\x00\x00\x0cchap')
+
+# OSS-Fuzz 591290786: two traks with ID 1, the frames in the second. The first
+# is a decodable AAC track, so the faad reader walks the file.
+tkhd = box(b'tkhd', words(0, 0, 0, 1), bytes(68))
+esds = box(b'esds', words(0), b'\x03\x16\x00\x00\x00\x04\x11\x40\x15', bytes(11),
+           b'\x05\x02\x12\x10')
+aac = box(b'trak', tkhd, box(b'mdia', box(b'hdlr', bytes(8), b'soun'), box(b'minf', box(
+    b'stbl', box(b'stsd', words(0, 1), box(b'mp4a', bytes(28), esds))))))
+
+
+def with_frames(chunk_offset):
+    stbl = box(b'stbl', box(b'stsz', words(0, 4, 1)), box(b'stsc', words(0, 1, 1, 1, 1)),
+               box(b'stco', words(0, 1, chunk_offset)))
+    return box(b'moov', aac, box(b'trak', tkhd, box(b'mdia', box(b'minf', stbl))))
+
+
+dup_id = with_frames(len(with_frames(0)) + 8) + box(b'mdat', bytes(4))
+put('faad_mp4', 'ossfuzz_591290786', dup_id)
+put('faam_demux', 'ossfuzz_591290786', dup_id)
 
 if faac:
     with tempfile.TemporaryDirectory() as tmp:

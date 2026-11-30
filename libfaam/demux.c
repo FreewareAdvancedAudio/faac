@@ -1212,9 +1212,10 @@ faam_status faam_demuxer_get_chapter(const faam_demuxer *demuxer, uint32_t index
     return FAAM_OK;
 }
 
-faam_status faam_demuxer_next_frame_loc(faam_demuxer *demuxer, faam_frame_loc *out_loc)
+/* The track holding the next frame in file order. Callers advance this track itself: a
+ * damaged file can give two tracks one ID. */
+static faam_status next_track(faam_demuxer *demuxer, faam_demuxer_track **out)
 {
-    if (!demuxer || !out_loc || out_loc->struct_size < FAAM_FRAME_LOC_BASELINE) return FAAM_ERR_INVALID_ARGUMENT;
     faam_demuxer_track *tr;
     for (;;) {
         uint64_t min_offset = UINT64_MAX;
@@ -1234,6 +1235,16 @@ faam_status faam_demuxer_next_frame_loc(faam_demuxer *demuxer, faam_frame_loc *o
 #endif
         return demuxer->error ? demuxer->error : FAAM_END_OF_STREAM;
     }
+    *out = tr;
+    return FAAM_OK;
+}
+
+faam_status faam_demuxer_next_frame_loc(faam_demuxer *demuxer, faam_frame_loc *out_loc)
+{
+    if (!demuxer || !out_loc || out_loc->struct_size < FAAM_FRAME_LOC_BASELINE) return FAAM_ERR_INVALID_ARGUMENT;
+    faam_demuxer_track *tr;
+    faam_status st = next_track(demuxer, &tr);
+    if (st != FAAM_OK) return st;
 
     faam_frame_loc loc;
     memset(&loc, 0, sizeof(loc));
@@ -1251,27 +1262,17 @@ faam_status faam_demuxer_read_frame(faam_demuxer *demuxer, uint8_t *out_frame, u
 {
     if (!demuxer || !frame_bytes) return FAAM_ERR_INVALID_ARGUMENT;
 
-    faam_frame_loc loc;
-    memset(&loc, 0, sizeof(loc));
-    loc.struct_size = sizeof(loc);
-    faam_status st = faam_demuxer_next_frame_loc(demuxer, &loc);
+    faam_demuxer_track *tr;
+    faam_status st = next_track(demuxer, &tr);
     if (st != FAAM_OK) return st;
 
-    *frame_bytes = loc.frame_bytes;
-
-    faam_demuxer_track *tr = NULL;
-    for (uint32_t t = 0; t < demuxer->num_tracks; t++) {
-        if (demuxer->tracks[t].info.track_id == loc.track_id) {
-            tr = &demuxer->tracks[t];
-            break;
-        }
-    }
-    if (!tr) return FAAM_ERR_NO_TRACK;
+    const faam_sample *sm = &tr->samples[tr->current_frame];
+    *frame_bytes = sm->size;
 
     if (out_frame != NULL) {
-        if (loc.frame_bytes > frame_cap) return FAAM_ERR_OUTPUT_TOO_SMALL;
+        if (sm->size > frame_cap) return FAAM_ERR_OUTPUT_TOO_SMALL;
 
-        if (read_at(&demuxer->io, loc.file_offset, out_frame, loc.frame_bytes) != (int32_t)loc.frame_bytes)
+        if (read_at(&demuxer->io, sm->offset, out_frame, sm->size) != (int32_t)sm->size)
             return FAAM_ERR_IO_READ;
     }
 

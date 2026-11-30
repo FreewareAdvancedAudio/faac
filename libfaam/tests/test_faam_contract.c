@@ -1383,6 +1383,37 @@ static void test_chunk_offset_wrap(void) {
     free(f.buf);
 }
 
+/* Two traks may claim one ID. Reading must advance the track whose frame was located, or the
+ * walk repeats that frame forever. */
+static void test_duplicate_track_id(void) {
+    uint8_t data[372] = {0};
+    static const struct { uint16_t at, size; char name[5]; } box[] = {
+        { 0, 364, "moov" }, { 8, 100, "trak" }, { 16, 92, "tkhd" }, { 108, 256, "trak" },
+        { 116, 92, "tkhd" }, { 208, 156, "mdia" }, { 216, 148, "minf" }, { 224, 140, "stbl" },
+        { 232, 24, "stsz" }, { 256, 28, "stsc" }, { 284, 20, "stco" }, { 364, 8, "mdat" },
+    };
+    for (unsigned i = 0; i < sizeof(box) / sizeof(box[0]); i++) {
+        put32(data + box[i].at, box[i].size);
+        memcpy(data + box[i].at + 4, box[i].name, 4);
+    }
+    put32(data + 36, 1);           /* tkhd track ids */
+    put32(data + 136, 1);
+    put32(data + 248, 1);          /* stsz: one sample of 4 bytes */
+    put32(data + 252, 4);
+    put32(data + 268, 1);          /* stsc: one chunk holding one sample */
+    put32(data + 272, 1);
+    put32(data + 276, 1);
+    put32(data + 296, 1);          /* stco */
+    put32(data + 300, 368);
+
+    memfile f = { .buf = data, .len = sizeof(data), .cap = sizeof(data) };
+    faam_demuxer *d = open_mem(&f, 0);
+    uint32_t bytes = 0;
+    CHECK(faam_demuxer_read_frame(d, NULL, 0, &bytes) == FAAM_OK && bytes == 4);
+    CHECK(faam_demuxer_read_frame(d, NULL, 0, &bytes) == FAAM_END_OF_STREAM);
+    faam_demuxer_close(&d);
+}
+
 /* A tag edit that has to append to a container whose last child overruns it would write into
  * that child; it must refuse and leave the file as it was. */
 static void test_overrunning_child_refused(void) {
@@ -1993,6 +2024,7 @@ int main(void) {
     test_fragment_offset_wrap();
 #endif
     test_overrunning_child_refused();
+    test_duplicate_track_id();
     test_fixed_size_samples_beyond_moov();
     test_claimed_samples_bounded();
     test_request_size_limit();
