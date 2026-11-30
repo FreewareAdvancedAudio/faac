@@ -345,6 +345,10 @@ static faam_io mux_stream_io(mux_stream_output *s)
     return io;
 }
 
+/* Larger than stdio's own, for fewer system calls. Static so that they outlive their streams; the
+ * caller has to own them because glibc ignores the size of a NULL buffer. */
+static char g_in_buf[1 << 15], g_out_buf[1 << 15];
+
 /* Set once in main from the linked library. */
 static const char *g_lib_version;
 
@@ -1590,6 +1594,7 @@ static int cmd_mux(int argc, char **argv)
         goto done;
     }
     out_created = !mux_stdout;
+    if (out_created) setvbuf(fout, g_out_buf, _IOFBF, sizeof(g_out_buf));
 
     if (mux_stream) {
         io = mux_stream_io(&stream_output);
@@ -1785,6 +1790,9 @@ static int cmd_demux(int argc, char **argv)
         fprintf(stderr, "Error opening %s\n", input_file);
         return 1;
     }
+    /* setvbuf() must precede any other use of a stream, and the spool standing in for stdin has
+     * been written already. */
+    if (strcmp(input_file, "-") != 0) setvbuf(fin, g_in_buf, _IOFBF, sizeof(g_in_buf));
 
     cli_input in_state;
     faam_io io_in = cli_faam_input_io(&in_state, fin);
@@ -1904,6 +1912,7 @@ static int cmd_demux(int argc, char **argv)
         goto done;
     }
     out_created = !demux_stdout;
+    if (out_created) setvbuf(fout, g_out_buf, _IOFBF, sizeof(g_out_buf));
 
     demux_output_context output_ctx = { .track = ti, .output = fout,
                                         .adts_output = is_adts_out, .adts = adts_p, .pce_len = adts_pce_len };
