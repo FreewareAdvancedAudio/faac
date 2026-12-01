@@ -19,12 +19,87 @@
 
 #include "faam_engine.h"
 
+/* Doubling keeps reallocations rare; the buffer is reused from fragment to fragment. */
+static bool mux_stream_reserve(faam_engine_stream *s, size_t size)
+{
+    if (size <= s->capacity) return true;
+    size_t capacity = s->capacity ? s->capacity : 4096;
+    while (capacity < size) capacity *= 2;
+    uint8_t *grown = (uint8_t *)realloc(s->buf, capacity);
+    if (!grown) return false;
+    s->buf = grown;
+    s->capacity = capacity;
+    return true;
+}
+
+static int32_t mux_stream_write(void *user, const void *data, uint32_t bytes)
+{
+    faam_engine_stream *s = (faam_engine_stream *)user;
+    uint32_t total = bytes;
+    if (s->position < s->emitted) {
+        uint64_t ignored = s->emitted - s->position;
+        if (ignored >= bytes) { s->position += bytes; return (int32_t)total; }
+        data = (const uint8_t *)data + ignored;
+        bytes -= (uint32_t)ignored;
+        s->position = s->emitted;
+    }
+    uint64_t at = s->position - s->emitted;
+    /* Half of SIZE_MAX, so that doubling the capacity cannot wrap. */
+    if (at > SIZE_MAX / 2 || bytes > SIZE_MAX / 2 - at) return -1;
+    size_t end = (size_t)at + bytes;
+    if (!mux_stream_reserve(s, end)) return -1;
+    if (at > s->pending) memset(s->buf + s->pending, 0, (size_t)at - s->pending);
+    memcpy(s->buf + at, data, bytes);
+    s->position += bytes;
+    if (end > s->pending) s->pending = end;
+    return (int32_t)total;
+}
+
+static bool mux_stream_seek(void *user, uint64_t position)
+{
+    ((faam_engine_stream *)user)->position = position;
+    return true;
+}
+
+static uint64_t mux_stream_tell(void *user)
+{
+    return ((faam_engine_stream *)user)->position;
+}
+
+static bool mux_stream_flush(void *user)
+{
+    faam_engine_stream *s = (faam_engine_stream *)user;
+    if (s->pending) {
+        if (fwrite(s->buf, 1, s->pending, s->output) != s->pending) return false;
+        s->emitted += s->pending;
+        s->pending = 0;
+    }
+    return fflush(s->output) == 0;
+}
+
+faam_io faam_engine_stream_io(faam_engine_stream *s)
+{
+    faam_io io = { .struct_size = sizeof(io) };
+    io.user_data = s;
+    io.write = mux_stream_write;
+    io.seek = mux_stream_seek;
+    io.tell = mux_stream_tell;
+    io.flush = mux_stream_flush;
+    return io;
+}
+
+void faam_engine_stream_free(faam_engine_stream *s)
+{
+    free(s->buf);
+    s->buf = NULL;
+    s->capacity = s->pending = 0;
+}
+
 static double progress_time(void)
 {
 #ifdef _WIN32
-    LARGE_INTEGER count, frequency;
-    if (QueryPerformanceFrequency(&frequency) && QueryPerformanceCounter(&count))
-        return (double)count.QuadPart / (double)frequency.QuadPart;
+    /* Cheap and fine enough for a row redrawn every 33 ms, as in faac and faad. */
+    return (double)GetTickCount() / 1000.0;
 #else
 #ifdef CLOCK_MONOTONIC
     struct timespec ts;
@@ -34,8 +109,8 @@ static double progress_time(void)
     struct timeval tv;
     if (gettimeofday(&tv, NULL) == 0)
         return (double)tv.tv_sec + (double)tv.tv_usec * 1e-6;
-#endif
     return (double)clock() / CLOCKS_PER_SEC;
+#endif
 }
 
 static bool report_progress(progress_callback_t progress, void *user, uint32_t frames,

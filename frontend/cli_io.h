@@ -111,6 +111,13 @@ bool cli_read_all(FILE *f, size_t max, uint8_t **buf, size_t *len);
 /* The libfaam stream callbacks over a stdio FILE; user_data is the FILE *. */
 faam_io cli_faam_io(FILE *f);
 
+/* Read-only stream state. */
+typedef struct { FILE *f; uint64_t pos; bool known; } cli_input;
+
+/* The callbacks for a stream that is only read: none to write, and a seek to the current
+ * position costs nothing. user_data is `in`, which must outlive the returned io. */
+faam_io cli_faam_input_io(cli_input *in, FILE *f);
+
 #ifdef __cplusplus
 }
 #endif

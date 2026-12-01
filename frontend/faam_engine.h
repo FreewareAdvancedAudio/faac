@@ -26,6 +26,22 @@
 typedef bool (*faam_engine_demux_sample_fn)(void *user, const faam_frame_loc *loc,
                                            const uint8_t *frame, uint32_t frame_bytes);
 
+/* Fragmented output to a pipe: the muxer seeks back to patch the fragment it is building, so each
+ * one is held in memory until its flush. Offsets before `emitted` have gone down the pipe. Zero the
+ * struct, then set `output`. */
+typedef struct {
+    uint8_t *buf;
+    size_t capacity;
+    size_t pending; /* bytes of buf in use */
+    FILE *output;
+    uint64_t emitted;
+    uint64_t position;
+} faam_engine_stream;
+
+/* The muxer callbacks over s, which has to outlive them. */
+faam_io faam_engine_stream_io(faam_engine_stream *s);
+void faam_engine_stream_free(faam_engine_stream *s);
+
 faam_status faam_engine_mux_adts_frames(faam_muxer *m, uint32_t track_id, FILE *f,
                                         const adts_params *first, const uint8_t *prefix,
                                         size_t prefix_len, uint32_t *frames, bool *multi_block,

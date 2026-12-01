@@ -269,81 +269,9 @@ static const help_group_t g_help[] = {
     {0, NULL, NULL, NULL, 0}
 };
 
-typedef struct {
-    FILE *spool;
-    FILE *output;
-    uint64_t emitted;
-    uint64_t position;
-    uint64_t pending;
-} mux_stream_output;
-
-static int32_t mux_stream_write(void *user, const void *data, uint32_t bytes)
-{
-    mux_stream_output *s = (mux_stream_output *)user;
-    uint32_t total = bytes;
-    if (s->position < s->emitted) {
-        uint64_t ignored = s->emitted - s->position;
-        if (ignored >= bytes) { s->position += bytes; return (int32_t)total; }
-        data = (const uint8_t *)data + ignored;
-        bytes -= (uint32_t)ignored;
-        s->position = s->emitted;
-    }
-    uint64_t at = s->position - s->emitted;
-    if (!cli_fseek(s->spool, at) || fwrite(data, 1, bytes, s->spool) != bytes)
-        return -1;
-    s->position += bytes;
-    uint64_t pending_end = s->position - s->emitted;
-    if (pending_end > s->pending) s->pending = pending_end;
-    return (int32_t)total;
-}
-
-static bool mux_stream_seek(void *user, uint64_t position)
-{
-    ((mux_stream_output *)user)->position = position;
-    return true;
-}
-
-static uint64_t mux_stream_tell(void *user)
-{
-    return ((mux_stream_output *)user)->position;
-}
-
-static bool mux_stream_flush(void *user)
-{
-    mux_stream_output *s = (mux_stream_output *)user;
-    if (fflush(s->spool) != 0) return false;
-    if (s->pending) {
-        if (!cli_fseek(s->spool, 0)) return false;
-        uint8_t buf[65536];
-        uint64_t left = s->pending;
-        while (left) {
-            size_t n = left < sizeof(buf) ? (size_t)left : sizeof(buf);
-            if (fread(buf, 1, n, s->spool) != n || fwrite(buf, 1, n, s->output) != n)
-                return false;
-            left -= n;
-        }
-        s->emitted += s->pending;
-        s->pending = 0;
-        FILE *old_spool = s->spool;
-        s->spool = NULL;
-        if (fclose(old_spool) != 0) return false;
-        s->spool = tmpfile();
-        if (!s->spool) return false;
-    }
-    return fflush(s->output) == 0;
-}
-
-static faam_io mux_stream_io(mux_stream_output *s)
-{
-    faam_io io = { .struct_size = sizeof(io) };
-    io.struct_size = sizeof(io);
-    io.user_data = s;
-    io.write = mux_stream_write;
-    io.seek = mux_stream_seek;
-    io.tell = mux_stream_tell;
-    io.flush = mux_stream_flush;
-    return io;
-}
+/* Larger than stdio's own, for fewer system calls. Static so that they outlive their streams; the
+ * caller has to own them because glibc ignores the size of a NULL buffer. */
+static char g_in_buf[1 << 15], g_out_buf[1 << 15];
 
 /* Set once in main from the linked library. */
 static const char *g_lib_version;
@@ -769,7 +697,8 @@ static int cmd_info(int argc, char **argv)
         return 1;
     }
 
-    faam_io io = cli_faam_io(f);
+    cli_input in;
+    faam_io io = cli_faam_input_io(&in, f);
 
     faam_demuxer *d = NULL;
     faam_status st = faam_demuxer_open(NULL, &io, &d);
@@ -1240,7 +1169,7 @@ static int cmd_mux(int argc, char **argv)
     faam_muxer_config cfg;
     faam_track_config tc[FAAM_MUX_MAX_TRACKS];
     faam_io io;
-    mux_stream_output stream_output = {0};
+    faam_engine_stream stream_output = {0};
     uint32_t track_id[FAAM_MUX_MAX_TRACKS] = {0};
     uint32_t frames[FAAM_MUX_MAX_TRACKS] = {0};
     adts_info adts[FAAM_MUX_MAX_TRACKS];
@@ -1579,19 +1508,19 @@ static int cmd_mux(int argc, char **argv)
         goto done;
     }
     if (mux_stream) {
-        stream_output.spool = tmpfile();
         stream_output.output = stdout;
     } else {
         fout = mux_stdout ? tmpfile() : cli_fopen(output_file, faststart ? "w+b" : "wb");
     }
-    if ((mux_stream && !stream_output.spool) || (!mux_stream && !fout)) {
+    if (!mux_stream && !fout) {
         fprintf(stderr, "Error creating %s\n", output_file);
         goto done;
     }
     out_created = !mux_stdout;
+    if (out_created) setvbuf(fout, g_out_buf, _IOFBF, sizeof(g_out_buf));
 
     if (mux_stream) {
-        io = mux_stream_io(&stream_output);
+        io = faam_engine_stream_io(&stream_output);
     } else io = cli_faam_io(fout);
 
     st = faam_muxer_open(&cfg, &io, &m);
@@ -1664,19 +1593,9 @@ static int cmd_mux(int argc, char **argv)
         fprintf(stderr, "Error writing %s\n", output_file);
         goto done;
     }
-    if (mux_stream) {
-        if (!stream_output.spool || !cli_finish_output(&stream_output.spool)) {
-            stream_output.spool = NULL;
-            fprintf(stderr, "Error writing %s\n", output_file);
-            goto done;
-        }
-        stream_output.spool = NULL;
-    } else {
-        if (!cli_finish_output(&fout)) {
-            fprintf(stderr, "Error writing %s\n", output_file);
-            goto done;
-        }
-        fout = NULL;
+    if (!mux_stream && !cli_finish_output(&fout)) {
+        fprintf(stderr, "Error writing %s\n", output_file);
+        goto done;
     }
 
     if (g_verbose > 0)
@@ -1712,8 +1631,8 @@ done:
         if (fin[i] && fin[i] != stdin) fclose(fin[i]);
         free(vbuf_store[i]);
     }
-    if (mux_stream && stream_output.spool) fclose(stream_output.spool);
-    else if (fout) fclose(fout);
+    faam_engine_stream_free(&stream_output);
+    if (fout) fclose(fout);
     if (ret != 0 && out_created) cli_remove(output_file);
     tag_free(&tags);
     free(filtered);
@@ -1784,8 +1703,12 @@ static int cmd_demux(int argc, char **argv)
         fprintf(stderr, "Error opening %s\n", input_file);
         return 1;
     }
+    /* setvbuf() must precede any other use of a stream, and the spool standing in for stdin has
+     * been written already. */
+    if (strcmp(input_file, "-") != 0) setvbuf(fin, g_in_buf, _IOFBF, sizeof(g_in_buf));
 
-    faam_io io_in = cli_faam_io(fin);
+    cli_input in_state;
+    faam_io io_in = cli_faam_input_io(&in_state, fin);
 
     int ret = 1;
     FILE *fout = NULL;
@@ -1902,6 +1825,7 @@ static int cmd_demux(int argc, char **argv)
         goto done;
     }
     out_created = !demux_stdout;
+    if (out_created) setvbuf(fout, g_out_buf, _IOFBF, sizeof(g_out_buf));
 
     demux_output_context output_ctx = { .track = ti, .output = fout,
                                         .adts_output = is_adts_out, .adts = adts_p, .pce_len = adts_pce_len };
@@ -2172,7 +2096,8 @@ static int cmd_chapter_export(const char *filepath, const char *output_path, boo
         return 1;
     }
 
-    faam_io io = cli_faam_io(f);
+    cli_input in;
+    faam_io io = cli_faam_input_io(&in, f);
 
     faam_demuxer *d = NULL;
     faam_status st = faam_demuxer_open(NULL, &io, &d);
