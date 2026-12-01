@@ -138,6 +138,7 @@ struct faam_demuxer {
     uint32_t num_tracks;
     uint32_t tracks_capacity;
     uint32_t total_tracks;   /* trak boxes in the file, num_tracks of them held */
+    faam_demuxer_track *next; /* holds the next frame, once searched for */
     uint32_t movie_timescale;
 
     /* Fragmented files: samples arrive one moof at a time, so only the
@@ -351,6 +352,11 @@ int faam_atom_find_child(const faam_io *io, uint64_t range_start, uint64_t range
 faam_status faam_atom_offsets_check(const faam_io *io, const faam_atom_ref *moov, const faam_atom_ref *mdat,
                                     uint64_t file_size);
 
+/* faam_atom_resize() for a new atom, which replaces nothing. A separate entry point, so the
+ * compiler does not clone the resize for that constant. */
+faam_status faam_atom_insert(const faam_io *io, uint64_t at, const uint8_t *atom, uint32_t size,
+                             const uint64_t *ancestor_offsets, int num_ancestors,
+                             const faam_atom_ref *moov, const faam_atom_ref *mdat, uint64_t file_size);
 faam_status faam_atom_resize(const faam_io *io,
                               uint64_t atom_offset, uint64_t old_size,
                               const uint8_t *new_atom, uint32_t new_size,

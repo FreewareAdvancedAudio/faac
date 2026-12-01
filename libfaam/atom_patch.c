@@ -75,6 +75,13 @@ faam_status faam_atom_scan_top(const faam_io *io, faam_atom_ref *moov, faam_atom
         pos += size;
     }
     *file_size = pos;
+    /* A moov cut short would be edited past the end of the file, leaving a gap inside it. */
+    if (moov->size) {
+        uint8_t last;
+        if (!io->seek(io->user_data, moov->offset + moov->size - 1)) return FAAM_ERR_BAD_CONTAINER;
+        int32_t got = faam_io_read_full(io, &last, 1);
+        if (got != 1) return got < 0 ? FAAM_ERR_IO_READ : FAAM_ERR_BAD_CONTAINER;
+    }
     return FAAM_OK;
 }
 
@@ -346,6 +353,13 @@ faam_status faam_atom_resize(const faam_io *io,
     return FAAM_OK;
 }
 
+faam_status faam_atom_insert(const faam_io *io, uint64_t at, const uint8_t *atom, uint32_t size,
+                             const uint64_t *ancestor_offsets, int num_ancestors,
+                             const faam_atom_ref *moov, const faam_atom_ref *mdat, uint64_t file_size)
+{
+    return faam_atom_resize(io, at, 0, atom, size, ancestor_offsets, num_ancestors, moov, mdat, file_size);
+}
+
 /* A new child goes at the end of its container, so the children already there must end
  * exactly where the container does; one that overruns would take the insertion into
  * its own content. */
@@ -371,7 +385,7 @@ faam_status faam_atom_append_udta_child(const faam_io *io, const faam_atom_ref *
         return FAAM_ERR_BAD_CONTAINER;
     if (udta->size >= 8) {
         uint64_t ancestors[2] = { udta->offset, moov->offset };
-        return faam_atom_resize(io, udta->offset + udta->size, 0, child, child_len,
+        return faam_atom_insert(io, udta->offset + udta->size, child, child_len,
                                 ancestors, 2, moov, mdat, file_size);
     }
     /* Other muxers omit udta when there is nothing to put in it. */
@@ -383,7 +397,7 @@ faam_status faam_atom_append_udta_child(const faam_io *io, const faam_atom_ref *
     memcpy(wrap + 4, "udta", 4);
     memcpy(wrap + 8, child, child_len);
     uint64_t ancestors[1] = { moov->offset };
-    faam_status rc = faam_atom_resize(io, moov->offset + moov->size, 0, wrap, wrap_len,
+    faam_status rc = faam_atom_insert(io, moov->offset + moov->size, wrap, wrap_len,
                                       ancestors, 1, moov, mdat, file_size);
     FreeMemory(wrap);
     return rc;

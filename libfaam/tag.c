@@ -191,7 +191,7 @@ faam_status faam_update_metadata_stream(const faam_io *caller_io, const faam_met
         ancestors[0] = meta_atom.offset;
         ancestors[1] = udta.offset;
         ancestors[2] = moov.offset;
-        rc = faam_atom_resize(io, meta_atom.offset + meta_atom.size, 0, ilst_buf, ilst_len,
+        rc = faam_atom_insert(io, meta_atom.offset + meta_atom.size, ilst_buf, ilst_len,
                                ancestors, 3, &moov, &mdat, file_size);
     } else {
         write_u32_be(buf, MFULL_PREFIX + ilst_len);
