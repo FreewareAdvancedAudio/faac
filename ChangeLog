@@ -1,6 +1,14 @@
 Unreleased
 
 	[ Nils Schimmelmann ]
+	* The libfaam demuxer no longer loses a track to the chapter text track:
+	  with eight or more other tracks, one went missing when the chapter
+	  track came ahead of the eighth, as after a chapter edit of a fragmented
+	  file with mvex ahead of its tracks. Nor does it count a chapter track
+	  behind the eighth in the track total (found by OSS-Fuzz)
+	* libfaam no longer edits a file whose moov is cut short, which left a
+	  gap of zeros inside it (found by OSS-Fuzz)
+	* libfaam is smaller, and faam demux runs fewer instructions
 	* The libfaam demuxer no longer loops forever on a file where two tracks
 	  share an ID: faad ran out of memory and faam demux wrote output without
 	  end (found by OSS-Fuzz)

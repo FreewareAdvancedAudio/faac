@@ -430,7 +430,9 @@ FAAMAPI faam_status faam_demuxer_close(faam_demuxer **demuxer);
 
 /* *out_held is the number of tracks the demuxer holds (valid indices for get_track_info);
  * *out_total, when not NULL, is the number of tracks in the file, which exceeds out_held
- * when the file has more than max_tracks. */
+ * when the file has more than max_tracks. The chapter text track a tref/chap names is
+ * neither held nor counted; a build without muxer-chapters still counts one behind the
+ * last held track. */
 FAAMAPI faam_status faam_demuxer_get_num_tracks(const faam_demuxer *demuxer, uint32_t *out_held, uint32_t *out_total);
 
 /* Set out_info->struct_size to sizeof(faam_track_info) before the call. */
@@ -645,12 +647,13 @@ FAAMAPI const char *faam_strerror(faam_status status);
  * usual borrowing rules. A chapter update rewrites both chapter forms (chpl and the text
  * track with its tref/chap, reusing the file's chapter track) and zero chapters removes
  * both; superseded text samples stay in the file as unreferenced mdat bytes.
- * FAAM_ERR_BAD_CONTAINER means the file has no moov, or a chunk table or fragment index that
- * growing the moov could not follow. A moov or edited box with a 64-bit size header, a
- * tref/chap that names more than one track, track 0, its own track or one that is not a text
- * track, a track without a usable id, and a file whose track ids leave none for a chapter
- * track are FAAM_ERR_UNSUPPORTED. Both leave the
- * file as it was; an I/O failure partway through may leave unreferenced bytes at the end.
+ * FAAM_ERR_BAD_CONTAINER means the file has no moov or one that runs past the end of the
+ * file, or a chunk table or fragment index that growing the moov could not follow. A moov
+ * or edited box with a 64-bit size header, a tref/chap that names more than one track,
+ * track 0, its own track or one that is not a text track, a track without a usable id, and
+ * a file whose track ids leave none for a chapter track are FAAM_ERR_UNSUPPORTED. Both
+ * leave the file as it was; an I/O failure partway through may leave unreferenced bytes at
+ * the end.
  * A fragmented recording, finalized or cut short by a crash, can be tagged too: its
  * completed fragments stay playable. Chapter updates return FAAM_ERR_NOT_BUILT without the
  * muxer-chapters build option. */

@@ -462,6 +462,9 @@ reading the modified file. Only iTunes `ilst` metadata is handled; in-place edit
 rejects `mdta`. A file with several top-level `moov` boxes is edited in the first one,
 the box the demuxer reads.
 
+Both calls refuse a file whose `moov` runs past the end of the file with
+`FAAM_ERR_BAD_CONTAINER`, leaving it untouched.
+
 A chapter edit that cannot be applied leaves the file untouched:
 
 | Status | Cause |
@@ -592,7 +595,9 @@ forward to make room in front.
 `faam_demuxer_get_num_tracks()` returns the held count and optionally the total.
 Only indices below held are valid for `get_track_info`; the total can exceed
 `faam_library_info.max_tracks`. Store each returned `track_id` and use it for codec
-data and gapless queries; IDs are not indices.
+data and gapless queries; IDs are not indices. The chapter text track that a `tref/chap`
+names is neither held nor counted, though a build without `muxer-chapters` still counts
+one behind the last held track.
 
 - Generic sample entries keep their fourcc and readable payloads; other handlers use
   `FAAM_TRACK_OTHER`.

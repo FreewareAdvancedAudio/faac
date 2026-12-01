@@ -569,7 +569,7 @@ static faam_status trex_for(const faam_io *io, uint32_t track_id, bool add)
     write_u32_be(buf + 12, track_id);
     write_u32_be(buf + 16, 1);
     uint64_t ancestors[2] = { mvex.offset, moov.offset };
-    return faam_atom_resize(io, mvex.offset + mvex.size, 0, buf, sizeof(buf), ancestors, 2, &moov, &mdat, file_size);
+    return faam_atom_insert(io, mvex.offset + mvex.size, buf, sizeof(buf), ancestors, 2, &moov, &mdat, file_size);
 }
 #endif
 
@@ -644,7 +644,7 @@ static faam_status ensure_tref(const faam_io *io, uint32_t track_id)
         memcpy(chap + 4, "chap", 4);
         write_u32_be(chap + 8, track_id);
         uint64_t ancestors[3] = { loc.tref.offset, loc.owner.offset, moov.offset };
-        return faam_atom_resize(io, loc.tref.offset + loc.tref.size, 0, chap, 12, ancestors, 3, &moov, &mdat, file_size);
+        return faam_atom_insert(io, loc.tref.offset + loc.tref.size, chap, 12, ancestors, 3, &moov, &mdat, file_size);
     }
 
     uint8_t tref[20];
@@ -655,7 +655,7 @@ static faam_status ensure_tref(const faam_io *io, uint32_t track_id)
     uint64_t at = mdia.size ? mdia.offset : loc.owner.offset + loc.owner.size;
     if (!mdia.size && !faam_atom_children_fill(io, loc.owner.offset + 8, at)) return FAAM_ERR_BAD_CONTAINER;
     uint64_t ancestors[2] = { loc.owner.offset, moov.offset };
-    return faam_atom_resize(io, at, 0, tref, 20, ancestors, 2, &moov, &mdat, file_size);
+    return faam_atom_insert(io, at, tref, 20, ancestors, 2, &moov, &mdat, file_size);
 }
 
 /* Replaces the chapter trak in place, or appends one to moov. */
@@ -674,7 +674,7 @@ static faam_status install_trak(const faam_io *io, const faam_atom_ref *moov, co
         if (st != FAAM_OK) return st;
         if (mvex.size) at = mvex.offset;
     }
-    return faam_atom_resize(io, at, 0, trak, len, ancestors, 1, moov, mdat, file_size);
+    return faam_atom_insert(io, at, trak, len, ancestors, 1, moov, mdat, file_size);
 }
 
 static faam_status write_trak(const faam_io *io, const faam_chapter *chapters, uint32_t count, uint32_t track_id)

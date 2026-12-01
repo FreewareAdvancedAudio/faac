@@ -110,6 +110,13 @@ dup_id = with_frames(len(with_frames(0)) + 8) + box(b'mdat', bytes(4))
 put('faad_mp4', 'ossfuzz_591290786', dup_id)
 put('faam_demux', 'ossfuzz_591290786', dup_id)
 
+# OSS-Fuzz 591884486: an mvex ahead of eight audio traks, so a chapter edit
+# puts its text trak first.
+soun = [box(b'trak', box(b'tkhd', words(0, 0, 0, i), bytes(68)),
+            box(b'mdia', box(b'hdlr', bytes(8), b'soun', bytes(13)))) for i in range(1, 9)]
+put('faam_tags', 'ossfuzz_591884486', b'\x01' + bytes(5) + box(
+    b'moov', box(b'mvhd', words(0, 0, 0, 1000, 1000), bytes(80)), box(b'mvex'), *soun))
+
 if faac:
     with tempfile.TemporaryDirectory() as tmp:
         m4a = encode(tmp, 's.m4a', 40000, '--title', 'seed')

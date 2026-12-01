@@ -1926,6 +1926,125 @@ static void chapter_stray_boxes(void) {
     }
 }
 
+/* Moves the moov child holding the last `tag` ahead of the first trak. The moov keeps its size,
+ * so media offsets stay valid. */
+static void move_before_traks(memfile *f, const char *tag, const char *child) {
+    size_t moov = (size_t)find_tag(f, "moov", 0) - 4, end = moov + be32(f->buf + moov);
+    size_t first = 0, from = 0, len = 0, hit = (size_t)last_tag(f, tag);
+    for (size_t at = moov + 8; at < end; at += be32(f->buf + at)) {
+        uint32_t size = be32(f->buf + at);
+        CHECK(size >= 8 && size <= end - at);
+        if (!first && !memcmp(f->buf + at + 4, "trak", 4)) first = at;
+        if (hit > at && hit < at + size) { from = at; len = size; }
+    }
+    CHECK(first && from > first && !memcmp(f->buf + from + 4, child, 4));
+    uint8_t *moved = (uint8_t *)malloc(len);
+    CHECK(moved);
+    memcpy(moved, f->buf + from, len);
+    memmove(f->buf + first + len, f->buf + first, from - first);
+    memcpy(f->buf + first, moved, len);
+    free(moved);
+}
+
+/* Every audio track is held, numbered `base` upward. */
+static void check_eight_tracks(memfile *f, uint32_t base) {
+    faam_demuxer *d = open_mem(f, 0);
+    uint32_t n = 0, total = 0;
+    CHECK(faam_demuxer_get_num_tracks(d, &n, &total) == FAAM_OK && n == 8 && total == 8);
+    for (uint32_t t = 0; t < n; t++) {
+        faam_track_info info = { .struct_size = sizeof(info) };
+        CHECK(faam_demuxer_get_track_info(d, t, &info) == FAAM_OK);
+        CHECK(info.track_type == FAAM_TRACK_AUDIO && info.track_id == base + t);
+    }
+    faam_demuxer_close(&d);
+}
+
+static void mux_eight_tracks(memfile *f, const faam_chapter *ch, uint32_t count, uint32_t fragment_ms) {
+    faam_muxer_config cfg;
+    faam_track_config tc = { .struct_size = sizeof(tc) }, tracks[8];
+    CHECK(faam_muxer_config_init(&cfg, sizeof(cfg)) == FAAM_OK);
+    tc.track_type = FAAM_TRACK_AUDIO; tc.codec_id = FAAM_CODEC_AAC;
+    tc.timescale = tc.sample_rate = 44100; tc.channels = 2;
+    tc.codec_data = asc_lc_44k; tc.codec_data_len = ASC_LEN;
+    for (uint32_t t = 0; t < 8; t++) {
+        tc.track_id = t + 1;
+        CHECK(test_append_track(&cfg, tracks, &tc, NULL) == FAAM_OK);
+    }
+    cfg.chapters = ch; cfg.num_chapters = count; cfg.fragment_ms = fragment_ms;
+    faam_io io = mem_io(f);
+    faam_muxer *m = NULL;
+    CHECK(faam_muxer_open(&cfg, &io, &m) == FAAM_OK);
+    uint8_t fr[16]; uint32_t n;
+    frame_bytes(0, fr, &n);
+    for (uint32_t t = 0; t < 8; t++)
+        CHECK(faam_muxer_write_frame(m, t + 1, fr, n, 1024, 0, FAAM_FRAME_KEYFRAME) == FAAM_OK);
+    CHECK(faam_muxer_finalize(m) == FAAM_OK);
+    faam_muxer_close(&m);
+}
+
+/* The hidden chapter trak takes no track slot, wherever it sits (OSS-Fuzz 591884486). */
+static void chapter_trak_ahead(void) {
+    faam_chapter ch = { sizeof(faam_chapter), 0, "One" }, got = { .struct_size = sizeof(got) };
+
+    memfile g = {0};
+    mux_eight_tracks(&g, &ch, 1, 0);
+    move_before_traks(&g, "SubtitleHandler", "trak");
+    check_eight_tracks(&g, 1);
+    CHECK(read_chapters(&g, &got, 1) == 1 && !strcmp(got.title, "One"));
+    /* A trak without a tkhd is numbered by position, the hidden one included. */
+    memcpy(g.buf + last_tag(&g, "tkhd"), "free", 4);
+    faam_demuxer *d = open_mem(&g, 0);
+    faam_track_info info = { .struct_size = sizeof(info) };
+    CHECK(faam_demuxer_get_track_info(d, 7, &info) == FAAM_OK && info.track_id == 9);
+    faam_demuxer_close(&d);
+    free(g.buf);
+
+    /* Behind the eighth it is not counted either. */
+    memfile k = {0};
+    mux_eight_tracks(&k, &ch, 1, 0);
+    check_eight_tracks(&k, 1);
+    free(k.buf);
+
+#if FAAM_MUXER_FRAGMENTED
+    /* An mvex ahead of the traks puts an added chapter trak there too. */
+    memfile h = {0};
+    mux_eight_tracks(&h, NULL, 0, 1000);
+    move_before_traks(&h, "mvex", "mvex");
+    check_eight_tracks(&h, 1);
+    faam_io io = mem_io(&h);
+    h.pos = 0;
+    CHECK(faam_update_chapters_stream(&io, &ch, 1, 0) == FAAM_OK);
+    check_eight_tracks(&h, 1);
+    CHECK(read_chapters(&h, &got, 1) == 1 && !strcmp(got.title, "One"));
+    free(h.buf);
+#endif
+}
+
+/* An edit of a file whose moov is cut short is refused with every byte left alone. */
+static void test_truncated_moov_refused(void) {
+    memfile f = {0};
+    mux_opts o = { .frames = 10, .ticks = 1024 };
+    mux_file(&f, &o);
+    f.len--;
+    memfile ref = f;
+    ref.buf = (uint8_t *)malloc(f.len);
+    CHECK(ref.buf);
+    memcpy(ref.buf, f.buf, f.len);
+    faam_io io = mem_io(&f);
+    faam_metadata_entry title = { .struct_size = sizeof(title), .key = FAAM_METADATA_KEY_TITLE,
+                                  .data_type = FAAM_METADATA_UTF8, .data = "x", .data_bytes = 1 };
+    f.pos = 0;
+    CHECK(faam_update_metadata_stream(&io, &title, 1, 0) == FAAM_ERR_BAD_CONTAINER);
+    if (TEST_HAVE_CHAPTERS) {
+        faam_chapter one = { sizeof(faam_chapter), 0, "x" };
+        f.pos = 0;
+        CHECK(faam_update_chapters_stream(&io, &one, 1, 0) == FAAM_ERR_BAD_CONTAINER);
+    }
+    CHECK(f.len == ref.len && !memcmp(f.buf, ref.buf, f.len));
+    free(ref.buf);
+    free(f.buf);
+}
+
 /* A crafted file must neither lose a track to a chapter edit nor slip past the table bounds. */
 static void test_chapter_hostile_input(void) {
     if (!TEST_HAVE_CHAPTERS) return;
@@ -1980,6 +2099,7 @@ static void test_chapter_hostile_input(void) {
     chapter_id_exhausted();
     chapter_target_refused();
     chapter_stray_boxes();
+    chapter_trak_ahead();
 
     /* The chapter track takes the id after the last track, and next_track_ID must not wrap. */
     faam_muxer_config cfg;
@@ -2011,6 +2131,7 @@ int main(void) {
     test_chapter_counts();
     test_chapter_forms();
     test_chapter_hostile_input();
+    test_truncated_moov_refused();
     test_multitrack_gapless();
     test_creation_time();
     test_language();
