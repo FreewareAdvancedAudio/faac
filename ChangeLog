@@ -1,6 +1,11 @@
 Unreleased
 
 	[ Nils Schimmelmann ]
+	* faac marks a noise-filled band as correlated noise when its left and
+	  right lines are in phase, so decoders that implement correlated noise
+	  (ISO/IEC 14496-3 4.6.13.3) keep the stereo image of high-frequency noise
+	  instead of decoding independent noise in each channel. Streams are no
+	  larger, and other decoders decode them as before
 	* The libfaam demuxer no longer loses a track to the chapter text track:
 	  with eight or more other tracks, one went missing when the chapter
 	  track came ahead of the eighth, as after a chapter edit of a fragmented
