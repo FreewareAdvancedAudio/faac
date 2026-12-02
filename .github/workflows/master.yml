@@ -307,7 +307,8 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "Cannot inspect $exe exports" }
             if ($exports -match 'fa(ac|ad|am|ar)_[a-z]') { throw "$exe exports a FAAC/FAAD/FAAM/FAAR function" }
           }
-          meson test -C build --print-errorlogs
+          # Hosted Windows runners are slow and uneven; the e2e tests have run several times over Meson's 30 s default.
+          meson test -C build --print-errorlogs --timeout-multiplier 4
           if ($LASTEXITCODE -ne 0) { throw 'Meson tests failed' }
           foreach ($lib in @('faac', 'faad', 'faam', 'faar')) {
             if (-not (Get-ChildItem "temp/lib/*$lib*.dll")) { throw "$lib DLL is missing from the package" }
