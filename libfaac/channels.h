@@ -90,7 +90,6 @@ enum {
 };
 
 typedef struct {
-    bool is_present;
     uint8_t flags[MAX_SCFAC_BANDS];  /* BAND_* per band */
 } MSInfo;
 

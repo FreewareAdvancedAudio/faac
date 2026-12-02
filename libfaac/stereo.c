@@ -193,13 +193,13 @@ static inline void apply_is(float * restrict sl0, float * restrict sr0,
  * decoder adds both into each channel, so M/S wins when Em*Es < El*Er/4. From
  * is_start a band takes intensity stereo. With M/S in the group, its L/R
  * energy before any transform goes to refTotal[g]. */
-static inline int process_cpe(CoderInfo * restrict cl, CoderInfo * restrict cr,
+static inline void process_cpe(CoderInfo * restrict cl, CoderInfo * restrict cr,
                                AACElement * restrict element,
                                float * restrict sl0, float * restrict sr0,
                                int * restrict sfcnt, int g, int wstart, int wend,
                                float inv_isthr, int is_start, int ms_end, float ms_test_factor)
 {
-    int sfb, msused = 0;
+    int sfb;
     const int * restrict sfb_offset = cl->sfb_offset;
     int sfmin = ms_end ? 0 : is_start;
     float tl = 0.0f, tr = 0.0f;
@@ -233,7 +233,6 @@ static inline int process_cpe(CoderInfo * restrict cl, CoderInfo * restrict cr,
                 element->msInfo.flags[band] |= BAND_MS;
                 cl->msEl[band] = el;
                 cr->msEl[band] = er;
-                msused = 1;
 #ifdef FAAC_STATS
                 g_faacStats.msBands += 2;
 #endif
@@ -274,7 +273,6 @@ static inline int process_cpe(CoderInfo * restrict cl, CoderInfo * restrict cr,
     }
     cl->refTotal[g] = tl;
     cr->refTotal[g] = tr;
-    return msused;
 }
 
 void AACstereo(CoderInfo *coder, AACElement *elements, int numElements, float *s[MAX_CHANNELS],
@@ -310,7 +308,6 @@ void AACstereo(CoderInfo *coder, AACElement *elements, int numElements, float *s
         int rch = elem->channels[1];
 
         elem->common_window = false;
-        elem->msInfo.is_present = false;
 
         /* frame.c assigns one group to non-short blocks and copies the
          * left short grouping to its CPE partner in BlocGroup. */
@@ -327,14 +324,13 @@ void AACstereo(CoderInfo *coder, AACElement *elements, int numElements, float *s
         coder[lch].msPeer = coder[rch].msEl;
         coder[rch].msPeer = coder[lch].msEl;
 
-        int start = 0, sfcnt = 0, msused = 0;
+        int start = 0, sfcnt = 0;
         for (int g = 0; g < coder[lch].groups.n; g++) {
             int end = start + coder[lch].groups.len[g];
-            msused |= process_cpe(coder+lch, coder+rch, elem, s[lch], s[rch],
-                                  &sfcnt, g, start, end, inv_isthr, is_start, ms_end, cfg->msTestFactor);
+            process_cpe(coder+lch, coder+rch, elem, s[lch], s[rch],
+                        &sfcnt, g, start, end, inv_isthr, is_start, ms_end, cfg->msTestFactor);
             start = end;
         }
-        elem->msInfo.is_present = msused;
         /* Mid and side levels would skew each channel's allocation; keep the
          * group reference on the L/R energies. */
         coder[lch].useRef = coder[rch].useRef = ms_end > 0;
