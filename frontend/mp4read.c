@@ -186,7 +186,8 @@ static bool read_track_io(faam_io *io, const uint8_t *prefix, uint64_t file_size
             sum->kind = info.track_type == FAAM_TRACK_AUDIO ? 'a' : info.track_type == FAAM_TRACK_VIDEO ? 'v' : 'o';
             sum->decodable = usable;
         }
-        if (track_id || !usable || (want_track_id && info.track_id != want_track_id)) continue;
+        /* Track ID 0 is accepted from tkhd, so track_id cannot mark the pick. */
+        if (track->asc_buf || !usable || (want_track_id && info.track_id != want_track_id)) continue;
         track->asc_buf = (uint8_t *)malloc(asc_len);
         if (!track->asc_buf) break;
         memcpy(track->asc_buf, asc, asc_len);
