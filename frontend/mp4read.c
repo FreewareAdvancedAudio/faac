@@ -177,7 +177,9 @@ static bool read_track_io(faam_io *io, const uint8_t *prefix, uint64_t file_size
         uint32_t asc_len = 0;
         info.struct_size = sizeof(info);
         if (faam_demuxer_get_track_info(d, i, &info) != FAAM_OK) continue;
-        bool usable = info.track_type == FAAM_TRACK_AUDIO && info.codec_id == FAAM_CODEC_AAC &&
+        /* ID 0 is invalid in ISO BMFF and the faam API reads it as "first audio
+         * track", so it cannot name a track to pick or to look up. */
+        bool usable = info.track_id && info.track_type == FAAM_TRACK_AUDIO && info.codec_id == FAAM_CODEC_AAC &&
                       faam_demuxer_get_codec_data(d, info.track_id, asc, sizeof(asc), &asc_len) == FAAM_OK && asc_len;
         if (i < MP4_MAX_TRACK_SUMMARIES) {
             MP4TrackSummary *sum = &track->summaries[i];

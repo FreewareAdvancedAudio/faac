@@ -23,6 +23,10 @@ Unreleased
 	  instead of a temporary file, and faam reads a cheaper progress clock on
 	  Windows. Output is unchanged
 
+	[ Akhil Mittra ]
+	* faad no longer leaks memory on an MP4 with several AAC tracks of ID 0
+	  (found by OSS-Fuzz)
+
 3.0.1 (Nov 26, 2026)
 
 	[ Nils Schimmelmann ]

@@ -110,6 +110,14 @@ dup_id = with_frames(len(with_frames(0)) + 8) + box(b'mdat', bytes(4))
 put('faad_mp4', 'ossfuzz_591290786', dup_id)
 put('faam_demux', 'ossfuzz_591290786', dup_id)
 
+# OSS-Fuzz 594166942: two AAC traks that both have ID 0. ID 0 never counted as
+# selected, so the second trak's ASC replaced the first's. The mixed seed puts
+# a valid trak after an ID 0 one; it has no samples, so it only guards against
+# leaks and crashes, not against the valid trak being skipped.
+aac0 = aac.replace(tkhd, box(b'tkhd', words(0, 0, 0, 0), bytes(68)))
+put('faad_mp4', 'ossfuzz_594166942', box(b'moov', aac0, aac0))
+put('faad_mp4', 'ossfuzz_594166942_mixed', box(b'moov', aac0, aac))
+
 # OSS-Fuzz 591884486: an mvex ahead of eight audio traks, so a chapter edit
 # puts its text trak first.
 soun = [box(b'trak', box(b'tkhd', words(0, 0, 0, i), bytes(68)),
