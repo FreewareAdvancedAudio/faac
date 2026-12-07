@@ -102,6 +102,8 @@ if get_option('encoder') and get_option('decoder') and meson.can_run_host_binari
     test('test_e2e_faad_large_input', find_program('python3'),
         args: [files('test_faad_large_input.py'), faac, faad, get_option('max-channels').to_string()], timeout: 120,
         priority: medium_test_priority)
+    test('test_e2e_faad_track_id_zero', find_program('python3'),
+        args: [files('test_faad_track_id_zero.py'), faac, faad], timeout: 60)
     test('test_e2e_faac_resample_cli', find_program('python3'),
         args: [files('test_faac_resample_cli.py'), faac, faad,
                (get_option('max-channels') >= 2 and encoder_sbr and

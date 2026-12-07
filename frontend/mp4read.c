@@ -177,7 +177,9 @@ static bool read_track_io(faam_io *io, const uint8_t *prefix, uint64_t file_size
         uint32_t asc_len = 0;
         info.struct_size = sizeof(info);
         if (faam_demuxer_get_track_info(d, i, &info) != FAAM_OK) continue;
-        bool usable = info.track_type == FAAM_TRACK_AUDIO && info.codec_id == FAAM_CODEC_AAC &&
+        /* ID 0 is invalid in ISO BMFF and the faam API reads it as "first audio
+         * track", so it cannot name a track to pick or to look up. */
+        bool usable = info.track_id && info.track_type == FAAM_TRACK_AUDIO && info.codec_id == FAAM_CODEC_AAC &&
                       faam_demuxer_get_codec_data(d, info.track_id, asc, sizeof(asc), &asc_len) == FAAM_OK && asc_len;
         if (i < MP4_MAX_TRACK_SUMMARIES) {
             MP4TrackSummary *sum = &track->summaries[i];
@@ -186,8 +188,7 @@ static bool read_track_io(faam_io *io, const uint8_t *prefix, uint64_t file_size
             sum->kind = info.track_type == FAAM_TRACK_AUDIO ? 'a' : info.track_type == FAAM_TRACK_VIDEO ? 'v' : 'o';
             sum->decodable = usable;
         }
-        /* Track ID 0 is accepted from tkhd, so track_id cannot mark the pick. */
-        if (track->asc_buf || !usable || (want_track_id && info.track_id != want_track_id)) continue;
+        if (track_id || !usable || (want_track_id && info.track_id != want_track_id)) continue;
         track->asc_buf = (uint8_t *)malloc(asc_len);
         if (!track->asc_buf) break;
         memcpy(track->asc_buf, asc, asc_len);
