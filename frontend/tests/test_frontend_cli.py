@@ -1360,6 +1360,9 @@ def run_same_file(t, d):
 def run_large_files(t, d):
     """Offsets past 4 GiB: tag edits and demuxing of files with a co64 table, moov last and moov first."""
     big = (4 << 30) + (512 << 20)
+    if big + 4096 > sys.maxsize:
+        print("note: >4 GiB checks skipped (C long too small for the target size)")
+        return
     probe = os.path.join(d, "sparse_probe")
     try:
         with open(probe, "wb") as f:
