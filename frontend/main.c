@@ -87,7 +87,8 @@ enum flags
     RATE_FLAG,
     STREAM_FORMAT_FLAG,
     OPT_DRC,
-    OPT_DRC_REF_LEVEL
+    OPT_DRC_REF_LEVEL,
+    OPT_CHANNELS
 };
 
 static const help_t help_qual[] = {
@@ -149,9 +150,9 @@ static const help_t help_io[] = {
     {"-X, --raw-endian",
      "Swap raw PCM input byte order.",
      "Raw PCM input is read big-endian by default; -X reads it little-endian. Alias: --pcmswapbytes."},
-    {"-I <C[,LFE]>",
-     "Input channel config, default is 3,4 (Center third, LFE fourth)",
-     "Input multichannel configuration (default: 3,4 which means Center is third and LFE is fourth like in 5.1 WAV, so you only have to specify a different position of these two mono channels in your multichannel input files if they haven't been reordered already)."},
+    {"--channels <layout|list>",
+     "Speakers of the input (default: WAVE channel mask, else channel count)",
+     "A layout in WAVE order: mono, stereo, 3.0, 4.0, quad, 5.0, 5.1, hexagonal, 6.0, 6.1-back, 6.1, 7.0, 7.1. Or speakers in file order: FL, FR, FC, LFE, BL, BR, BC, SL, SR (e.g. FC,FL,FR,BL,BR,LFE)."},
     {"--ignorelength",
      "Ignore the WAV data length in the header and read to EOF (for an incorrect length; not required for RF64)",
      NULL},
@@ -521,6 +522,7 @@ int main(int argc, char *argv[])
             {"ignorelength", 0, 0, OPT_IGNORE_LENGTH},
             {"tag", 1, 0, TAG_FLAG},
             {"overwrite", 0, 0, OPT_OVERWRITE},
+            {"channels", 1, 0, OPT_CHANNELS},
             {"creation-time", 1, 0, CREATION_TIME_FLAG},
             {"lang", 1, 0, LANG_FLAG},
             {"language", 1, 0, LANG_FLAG},
@@ -586,8 +588,10 @@ int main(int argc, char *argv[])
             quality_given = true;
             break;
         case 'I':
-            if (sscanf(optarg, "%hu,%hu", &opts.center_channel, &opts.lfe_channel) < 1)
-                dieMessage = "Wrong channel config.\n";
+            dieMessage = "-I was removed; give the speakers in file order with --channels.\n";
+            break;
+        case OPT_CHANNELS:
+            opts.channel_list = optarg;
             break;
         case 'P':
             opts.raw_pcm_input = true;

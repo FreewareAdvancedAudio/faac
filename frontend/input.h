@@ -73,9 +73,13 @@ bool wav_native_ok(const pcmfile_t *sndf);
 /* Read up to num samples without conversion; returns the number read. */
 size_t wav_read_native(pcmfile_t *sndf, void *buf, size_t num);
 
-/* Create channel remapping array for multi-channel input, consumed by
-   wav_read_float32()'s internal chan_remap(). */
-int *mk_chan_map(uint16_t channels, uint16_t center, uint16_t lf);
+#define WAV_MAX_LAYOUT_CHANNELS 8
+
+/* Reads a layout name or a comma-separated speaker list in file order. Gives
+   the WAVE mask of the speakers and the map, consumed by wav_read_float32(),
+   that puts them in WAVE order. Fails unless they form a supported layout of
+   that many channels. */
+bool wav_parse_channels(const char *list, uint16_t channels, uint32_t *mask, int map[WAV_MAX_LAYOUT_CHANNELS]);
 
 #ifdef __cplusplus
 }

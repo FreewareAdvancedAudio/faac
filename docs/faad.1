@@ -174,8 +174,9 @@ show the options of one group.
 .SH CHANNEL ORDER
 Surround output is in WAVE order, the same order
 .BR faac (1)
-reads, so decoded audio can be passed straight back to the encoder, except 7.1 wide (which it reads as 7.1 with a warning), or to a player that
-reads the WAVE channel mask.
+reads, so decoded audio can go straight back to the encoder or to a player that
+reads the WAVE channel mask. The exception when re-encoding is 7.1 wide
+(read as 7.1, with a warning).
 .PP
 .TS
 box;

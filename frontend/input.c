@@ -403,64 +403,72 @@ bool wav_mask_matches_layout(uint16_t channels, uint32_t mask)
   }
 }
 
-int *mk_chan_map(uint16_t channels, uint16_t center, uint16_t lf)
+/* WAVE speaker positions, lowest mask bit first: the order a WAVE file holds
+   them in, and so the order the channels are handed to libfaac. */
+static const struct { char name[4]; uint32_t mask; } speakers[] = {
+    { "FL", 0x1 }, { "FR", 0x2 }, { "FC", 0x4 }, { "LFE", 0x8 }, { "BL", 0x10 },
+    { "BR", 0x20 }, { "BC", 0x100 }, { "SL", 0x200 }, { "SR", 0x400 }
+};
+
+static const struct { char name[10]; uint32_t mask; } layouts[] = {
+    { "mono", 0x4 }, { "stereo", 0x3 }, { "3.0", 0x7 }, { "4.0", 0x107 },
+    { "quad", 0x33 }, { "5.0", 0x37 }, { "5.1", 0x3F }, { "hexagonal", 0x137 },
+    { "6.0", 0x707 }, { "6.1-back", 0x13F }, { "6.1", 0x70F }, { "7.0", 0x637 },
+    { "7.1", 0x63F }
+};
+
+/* The side spellings of quad, 5.0 and 5.1 name the same layouts. */
+static bool known_mask(uint32_t mask)
 {
-  if (!center && !lf)
-    return NULL;
+    if (mask == 0x603 || mask == 0x607 || mask == 0x60F)
+        return true;
+    for (size_t i = 0; i < sizeof(layouts) / sizeof(layouts[0]); i++)
+        if (layouts[i].mask == mask)
+            return true;
+    return false;
+}
 
-  if (channels < 3)
-    return NULL;
+bool wav_parse_channels(const char *list, uint16_t channels, uint32_t *mask, int map[WAV_MAX_LAYOUT_CHANNELS])
+{
+    uint32_t at[sizeof(speakers) / sizeof(speakers[0])];
+    uint32_t found = 0, count = 0;
 
-  uint16_t lf_pos = (lf > 0) ? (lf - 1) : (uint16_t)(channels - 1);       /* default AAC position */
-  uint16_t center_pos = (center > 0) ? (center - 1) : 0;                 /* default AAC position */
-
-  int *map = malloc((size_t)channels * sizeof(int));
-  if (!map)
-    return NULL;
-  memset(map, 0, (size_t)channels * sizeof(int));
-
-  uint16_t outpos = 0;
-  if (center_pos < channels)
-    map[outpos++] = (int)center_pos;
-
-  /* Five-channel PCM has no LFE to move behind the rear pair. */
-  if (channels == 5)
-  {
-    for (uint16_t inpos = 0; inpos < channels && outpos < channels; inpos++)
-      if (inpos != center_pos)
-        map[outpos++] = (int)inpos;
-    return map;
-  }
-
-  uint16_t inpos = 0;
-  for (; outpos < (channels - 1) && inpos < channels; inpos++)
-  {
-    if (inpos == center_pos || inpos == lf_pos)
-      continue;
-
-    map[outpos++] = (int)inpos;
-  }
-  if (outpos < channels)
-  {
-    if (lf_pos < channels)
-      map[outpos] = (int)lf_pos;
-    else if (inpos < channels)
-      map[outpos] = (int)inpos;
-  }
-
-  /* AAC configuration 7 codes the side pair before the back pair, while WAVE
-     order has back before side. */
-  if (channels == 8)
-  {
-    for (uint16_t i = 3; i < 5; i++)
-    {
-      int tmp = map[i];
-      map[i] = map[i + 2];
-      map[i + 2] = tmp;
+    for (size_t i = 0; i < sizeof(layouts) / sizeof(layouts[0]); i++) {
+        if (strcmp(list, layouts[i].name))
+            continue;
+        for (uint32_t bits = layouts[i].mask; bits; bits &= bits - 1)
+            count++;
+        if (count != channels)
+            return false;
+        for (uint32_t c = 0; c < count; c++)
+            map[c] = (int)c;
+        *mask = layouts[i].mask;
+        return true;
     }
-  }
 
-  return map;
+    for (const char *p = list;; p++) {
+        size_t len = strcspn(p, ",");
+        size_t n = 0;
+        while (n < sizeof(speakers) / sizeof(speakers[0]) &&
+               (strlen(speakers[n].name) != len || memcmp(p, speakers[n].name, len)))
+            n++;
+        if (n == sizeof(speakers) / sizeof(speakers[0]) || (found & speakers[n].mask))
+            return false;
+        found |= speakers[n].mask;
+        at[n] = count++;
+        p += len;
+        if (!*p)
+            break;
+    }
+    if (count != channels || !known_mask(found))
+        return false;
+
+    count = 0;
+    for (size_t n = 0; n < sizeof(speakers) / sizeof(speakers[0]); n++)
+        if (found & speakers[n].mask)
+            map[count++] = (int)at[n];
+    *mask = found;
+    return true;
 }
 
 static void chan_remap(int32_t *buf, int channels, int blocks, int *map)
