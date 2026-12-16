@@ -57,6 +57,18 @@ def main():
                 chunks.extend(struct.pack("<h", sample))
         target.write_bytes(header + drc() + chunks)
 
+    # The named PCE layouts: channel_layout sits in flag bits 7, 28 and 31, and
+    # the harness sets the channel count to match.
+    for layout in range(2, 8):
+        target = corpus / f"lc-layout{layout}"
+        if target.exists():
+            continue
+        flags = ((1 << 2) | (1 << 10) | (1 << 12) | (1 << 17) |
+                 ((layout & 1) << 7) | ((layout >> 1 & 1) << 28) | ((layout >> 2 & 1) << 31))
+        header = struct.pack(">IBBHHH", flags, 8, 0, 0, 0, 100)
+        chunk = struct.pack(">H", 4096) + struct.pack("<h", 6000) * 2048
+        target.write_bytes(header + drc() + chunk * 2)
+
     # One seed per DRC profile so the analyzer and the fill element are always
     # replayed: stereo 48 kHz LC with a loud-then-quiet tone.
     for profile in range(1, 6):

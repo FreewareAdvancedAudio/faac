@@ -53,6 +53,14 @@ static uint32_t take(cursor *c, unsigned bytes)
     return v;
 }
 
+/* Channel and element counts of the PCE layouts, by channel_layout. */
+static const struct { uint8_t channels, elements; } pce_layouts[] = {
+    [FAAC_LAYOUT_WAV_QUAD] = { 4, 2 }, [FAAC_LAYOUT_WAV_HEXAGONAL] = { 6, 4 },
+    [FAAC_LAYOUT_WAV_6_0] = { 6, 4 }, [FAAC_LAYOUT_WAV_6_1_BACK] = { 7, 5 },
+    [FAAC_LAYOUT_WAV_6_1] = { 7, 5 },
+    [FAAC_LAYOUT_WAV_7_0] = { 7, 4 },
+};
+
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 {
     cursor c = { data, size };
@@ -143,10 +151,14 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
             p.drc_ref_level = -31.75f + (float)lv * 1.1f;   /* tops out just over 0 */
     }
 
-    /* SONAME 2 use_lfe and channel_map folded into channel_layout. The old
-     * flag bits select AAC, WAV, or an invalid layout for rejection coverage;
-     * LFE itself is automatic for six and eight channels. */
-    p.channel_layout = (enum faac_channel_layout)(((flags >> 7) & 1) | ((flags >> 28 & 1) << 1));
+    /* Bits 7, 28 and 31 select AAC, WAV or a PCE layout.
+     * A PCE layout takes its own channel count unless bit 1 is set, which
+     * keeps the mismatch rejection reachable. */
+    p.channel_layout = (enum faac_channel_layout)((flags >> 7 & 1) | (flags >> 28 & 1) << 1 |
+                                                  (flags >> 31) << 2);
+    if (p.channel_layout >= FAAC_LAYOUT_WAV_QUAD && p.channel_layout <= FAAC_LAYOUT_WAV_7_0 &&
+        !((flags >> 1) & 1))
+        p.channels = pce_layouts[p.channel_layout].channels;
 
     if (faac_encoder_open(&p, &enc) != FAAC_OK)
         return 0;
@@ -172,15 +184,18 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     if (faac_encoder_asc(enc, &asc, &asc_len) == FAAC_OK) {
         if (asc_len != info.asc_size || (asc_len && memcmp(asc, info.asc, asc_len) != 0))
             abort();
-        /* AAC-LC ASCs carry the channel count directly, or in a PCE for 8 ch. */
+        /* AAC-LC ASCs carry the channel count directly, or in a PCE for 8 ch
+         * and for the PCE layouts. */
         if (info.object_type == FAAC_OBJ_LC && info.asc_size) {
             AscInfo ai;
             asc_codec_parse(info.asc, info.asc_size, &ai);
             if (ai.num_channels != p.channels)
                 abort();
-            if (p.channels == 8) {
-                if (ai.channel_config != 0 || ai.pce.n_el != 5 ||
-                    ai.pce.channels != 8 || info.asc_size > sizeof(info.asc))
+            bool named = p.channel_layout >= FAAC_LAYOUT_WAV_QUAD;
+            if (named || p.channels == 8) {
+                unsigned elements = named ? pce_layouts[p.channel_layout].elements : 5;
+                if (ai.channel_config != 0 || ai.pce.n_el != elements ||
+                    ai.pce.channels != p.channels || info.asc_size > sizeof(info.asc))
                     abort();
             } else if (ai.channel_config == 0) {
                 abort();

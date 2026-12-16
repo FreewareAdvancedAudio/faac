@@ -59,7 +59,22 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
         return 0;
 
     uint8_t mode = data[0];
-    uint32_t channels = (mode & 1) ? 8 : 6;
+    /* Bits 3-5 pick a PCE layout; zero keeps 5.1 or 7.1 by bit 0. */
+    static const struct {
+        enum faac_channel_layout layout;
+        uint32_t channels, elements, mask;
+    } layouts[] = {
+        { FAAC_LAYOUT_WAV_QUAD, 4, 2, 0x33 },
+        { FAAC_LAYOUT_WAV_HEXAGONAL, 6, 4, 0x137 },
+        { FAAC_LAYOUT_WAV_6_0, 6, 4, 0x707 },
+        { FAAC_LAYOUT_WAV_6_1_BACK, 7, 5, 0x13f },
+        { FAAC_LAYOUT_WAV_6_1, 7, 5, 0x13f },
+        { FAAC_LAYOUT_WAV_7_0, 7, 4, 0x637 },
+    };
+    unsigned pick = (mode >> 3 & 7) % 7;
+    uint32_t channels = pick ? layouts[pick - 1].channels : (mode & 1) ? 8 : 6;
+    uint32_t mask = pick ? layouts[pick - 1].mask : (mode & 1) ? 0x63f : 0x3f;
+    uint32_t elements = pick ? layouts[pick - 1].elements : (mode & 1) ? 5 : 0;
     uint32_t rate = (mode & 2) ? 44100 : 48000;
     int raw = (mode & 4) != 0;
     uint32_t frames = 1 + (data[1] % MAX_FRAMES);
@@ -77,6 +92,8 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     p.input_format = FAAC_INPUT_16BIT;
     p.rate_control = FAAC_RC_VBR;
     p.quality = 100;
+    if (pick)
+        p.channel_layout = layouts[pick - 1].layout;
 
     faac_encoder *enc = NULL;
     if (faac_encoder_open(&p, &enc) != FAAC_OK || !enc)
@@ -89,12 +106,12 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
         info.max_output_bytes > MAX_OUT)
         abort();
 
-    /* Six channels use channelConfiguration 6; eight must use a 7.1 PCE. */
-    if (channels == 8) {
+    /* 5.1 uses channelConfiguration 6; every other case must use a PCE. */
+    if (elements) {
         AscInfo ai;
         asc_codec_parse(info.asc, info.asc_size, &ai);
-        if (ai.channel_config != 0 || ai.pce.n_el != 5 ||
-            ai.pce.channels != 8 || ai.num_channels != 8)
+        if (ai.channel_config != 0 || ai.pce.n_el != elements ||
+            ai.pce.channels != channels || ai.num_channels != channels)
             abort();
     } else if (info.asc_size && ((info.asc[1] >> 3) & 0x0f) != 6) {
         abort();
@@ -226,9 +243,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     /* The encoder's own stream must decode to the layout it signaled. */
     if (ok && decoded && si.channels != channels)
         abort();
-    if (ok && decoded && channels == 8 && si.channel_mask != 0x63f)
-        abort();
-    if (ok && decoded && channels == 6 && si.channel_mask != 0x3f)
+    if (ok && decoded && si.channel_mask != mask)
         abort();
 
     free(pcm_out);
