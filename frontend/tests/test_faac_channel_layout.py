@@ -28,8 +28,9 @@ WARNING = 'the WAVE channel mask'
 PCM_GUID = bytes.fromhex('0100000000001000800000aa00389b71')
 
 # (channels, mask) pairs FAAC reads without comment, and ones it warns about.
-QUIET = [(3, 0x7), (4, 0x107), (5, 0x37), (5, 0x607), (6, 0x3F), (6, 0x60F), (8, 0x63F), (6, 0)]
-LOUD = [(4, 0x33), (6, 0x137), (3, 0xB)]
+QUIET = [(3, 0x7), (4, 0x107), (5, 0x37), (5, 0x607), (6, 0x3F), (6, 0x60F), (8, 0x63F), (6, 0),
+         (4, 0x33), (4, 0x603), (6, 0x137), (6, 0x707), (7, 0x13F), (7, 0x70F), (7, 0x637)]
+LOUD = [(6, 0x1F7), (3, 0xB)]
 
 
 def write_wav(path, channels, mask, rate=48000, frames=4800):
@@ -79,24 +80,26 @@ def main():
                 assert rc == 0 and WARNING not in err, err
 
         # Whatever faad writes for a layout, faac must read back without a warning.
-        for channels in (3, 4, 5, 6, 8):
+        for channels, mask in ((3, 0x7), (4, 0x107), (5, 0x37), (6, 0x3F), (8, 0x63F),
+                               (4, 0x33), (6, 0x137), (6, 0x707), (7, 0x13F), (7, 0x70F), (7, 0x637)):
             if channels > max_channels:
                 continue
-            mask = {3: 0x7, 4: 0x107, 5: 0x37, 6: 0x3F, 8: 0x63F}[channels]
-            src = os.path.join(d, 'rt-%d.wav' % channels)
+            src = os.path.join(d, 'rt-%d-%x.wav' % (channels, mask))
             write_wav(src, channels, mask)
             rc, err = encode(faac, src, src + '.aac', '-a')
             assert rc == 0, err
             out = src + '.dec.wav'
             r = subprocess.run([faad, '-o', out, src + '.aac'], capture_output=True)
             assert r.returncode == 0, r.stderr.decode(errors='replace')
-            assert mask_of(out) == mask, (channels, hex(mask_of(out)))
+            # 6.1 is coded with its side pair as back.
+            want = 0x13F if mask == 0x70F else mask
+            assert mask_of(out) == want, (channels, hex(mask_of(out)))
             rc, err = encode(faac, out, out + '.m4a')
             assert rc == 0 and WARNING not in err, err
 
         if max_channels >= 7:
             src = os.path.join(d, 'seven.wav')
-            write_wav(src, 7, 0x637)
+            write_wav(src, 7, 0)
             rc, err = encode(faac, src, src + '.m4a')
             assert rc != 0 and '7 channels' in err, err
     print('ok')
