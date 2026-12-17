@@ -32,6 +32,8 @@ Unreleased
 	  mux use larger stream buffers, a streamed fragment is held in memory
 	  instead of a temporary file, and faam reads a cheaper progress clock on
 	  Windows. Output is unchanged
+	* The tools and the encoder tag no longer repeat the version, as in
+	  "3.0.1 (3.0.1)", when built without git, such as from a source tarball
 
 	[ Akhil Mittra ]
 	* faad no longer leaks memory on an MP4 with several AAC tracks of ID 0

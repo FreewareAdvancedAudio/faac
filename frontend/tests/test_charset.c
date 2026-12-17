@@ -17,6 +17,7 @@
 #include "../charset.h"
 #undef NDEBUG
 #include <assert.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -96,6 +97,14 @@ static void test_genre_and_indices(void)
     assert(track == 3 && total == 12);
 }
 
+/* Holds with or without git, but only a build without git can break it. */
+static void test_version_string(void)
+{
+    char buf[128], suffix[64];
+    snprintf(suffix, sizeof(suffix), "(%s)", PACKAGE_VERSION);
+    assert(strstr(cli_version_string(buf, sizeof(buf), "1.2.3"), suffix) == NULL);
+}
+
 #ifdef _WIN32
 static void test_windows_utf16_conversion(void)
 {
@@ -114,6 +123,7 @@ int main(void)
     test_utf8_ensure();
     test_tag_whitespace_and_quotes();
     test_genre_and_indices();
+    test_version_string();
 #ifdef _WIN32
     test_windows_utf16_conversion();
 #endif

@@ -450,7 +450,8 @@ char *utf8_ensure(const char *str)
 }
 
 const char *cli_version_string(char *buf, size_t buf_size, const char *version) {
-    if (FAAC_GIT_VERSION[0])
+    /* Without git, Meson puts the project version here, even for an empty fallback. */
+    if (FAAC_GIT_VERSION[0] && strcmp(FAAC_GIT_VERSION, PACKAGE_VERSION) != 0)
         snprintf(buf, buf_size, "%s (%s)", version, FAAC_GIT_VERSION);
     else
         snprintf(buf, buf_size, "%s", version);
