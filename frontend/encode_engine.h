@@ -69,8 +69,7 @@ typedef struct {
     uint32_t raw_rate;
     bool raw_endian;
 
-    uint16_t center_channel;
-    uint16_t lfe_channel;
+    const char *channel_list; /* layout or speakers in file order; NULL uses the WAVE mask */
 
     unsigned int mpeg_version; /* 2 or 4 */
     enum faac_object_type object_type;
@@ -151,8 +150,6 @@ typedef struct {
     enum faac_rate_control rate_control; /* resolved: VBR, ABR or CBR */
 
     bool remapping_channels;
-    uint16_t center_channel;
-    uint16_t lfe_channel;
     enum faac_shortctl_mode shortctl;
 } encode_session_info_t;
 

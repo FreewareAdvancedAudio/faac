@@ -22,6 +22,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <stdio.h>
+#include <string.h>
 #include <unistd.h>
 #include <sys/mman.h>
 
@@ -32,6 +33,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     char path[64];
     float buf[4096];
     pcmfile_t *f;
+    int order[WAV_MAX_LAYOUT_CHANNELS];
     int *map = NULL;
     int fd, raw;
     size_t n, total = 0;
@@ -55,13 +57,19 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
             f->samplebytes = 1 + (data[0] >> 4 & 3);
             f->bigendian = data[0] >> 6 & 1;
         } else if (f->channels >= 3) {
-            map = mk_chan_map(f->channels, data[0] >> 1 & 7, data[0] >> 4 & 7);
+            /* The input bytes double as a --channels argument. */
+            char list[48];
+            uint32_t mask;
+            size_t len = size - 1 < sizeof(list) - 1 ? size - 1 : sizeof(list) - 1;
+            memcpy(list, data + 1, len);
+            list[len] = 0;
+            if (wav_parse_channels(list, (uint16_t)f->channels, &mask, order))
+                map = order;
         }
         while ((n = wav_read_float32(f, buf, sizeof(buf) / sizeof(buf[0]) / (f->channels ? f->channels : 1) * f->channels, map)) > 0 && total < (1u << 20))
             total += n;
         wav_close(f);
     }
-    free(map);
     close(fd);
     return 0;
 }

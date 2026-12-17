@@ -62,8 +62,6 @@ void init_encode_options(encode_options_t *opts)
     opts->rate_auto = true;
     opts->resample_rate = UINT32_MAX;
     opts->drc_ref_level = -23.0f;
-    opts->center_channel = 3;
-    opts->lfe_channel = 4;
     opts->raw_bits = 16;
     opts->raw_rate = 44100;
     opts->raw_endian = true;
@@ -493,6 +491,20 @@ static faac_status resolve_object_type(const faac_params *params,
     return st;
 }
 
+/* WAVE layouts that AAC has no channel configuration for; the library codes
+   them with a program config element so no speaker is read as another. */
+static enum faac_channel_layout pce_layout_for(uint16_t channels, uint32_t mask)
+{
+    /* Side and back spellings share their channel order. */
+    if (channels == 4 && (mask == 0x33 || mask == 0x603)) return FAAC_LAYOUT_WAV_QUAD;
+    if (channels == 6 && mask == 0x137) return FAAC_LAYOUT_WAV_HEXAGONAL;
+    if (channels == 6 && mask == 0x707) return FAAC_LAYOUT_WAV_6_0;
+    if (channels == 7 && mask == 0x13F) return FAAC_LAYOUT_WAV_6_1_BACK;
+    if (channels == 7 && mask == 0x70F) return FAAC_LAYOUT_WAV_6_1;
+    if (channels == 7 && mask == 0x637) return FAAC_LAYOUT_WAV_7_0;
+    return FAAC_LAYOUT_WAV;
+}
+
 int run_encoding_session_ext(const encode_options_t *opts,
                               const encode_callbacks_t *callbacks)
 {
@@ -516,6 +528,7 @@ int run_encoding_session_ext(const encode_options_t *opts,
 
     float *pcmbuf = NULL;
     unsigned char *bitbuf = NULL;
+    int order[WAV_MAX_LAYOUT_CHANNELS];
     int *chanmap = NULL;
 
     int ret = 0;
@@ -586,14 +599,31 @@ int run_encoding_session_ext(const encode_options_t *opts,
         FAIL("Input file %s has %u channels, but this build supports at most %u (rebuild with -Dmax-channels=%u).\n",
              opts->input_filename, num_channels, libinfo.max_channels, num_channels);
 
-    if (num_channels == 7)
-        FAIL("Input file %s has 7 channels; FAAC encodes 1 to 6 or 8 channels.\n",
+    /* --channels replaces the file's mask; the speakers then decide the layout
+       exactly as a mask would. */
+    if (opts->channel_list) {
+        if (!wav_parse_channels(opts->channel_list, num_channels, &infile->channel_mask, order))
+            FAIL("--channels %s is not a supported layout of the %u channels in %s. Name one of mono, stereo, "
+                 "3.0, 4.0, quad, 5.0, 5.1, hexagonal, 6.0, 6.1-back, 6.1, 7.0 or 7.1, or list its speakers.\n",
+                 opts->channel_list, (unsigned)num_channels, opts->input_filename);
+        for (uint16_t i = 0; i < num_channels; i++)
+            if (order[i] != i)
+                chanmap = order;
+    }
+
+    enum faac_channel_layout pce_layout = pce_layout_for(num_channels, infile->channel_mask);
+    bool pce = pce_layout != FAAC_LAYOUT_WAV;
+
+    if (num_channels == 7 && !pce)
+        FAIL("Input file %s has 7 channels but no 6.1, 6.1-back or 7.0 mask; name its layout with --channels.\n",
              opts->input_filename);
 
     faac_params params;
     faac_params_init(&params, sizeof(params));
     params.sample_rate = sample_rate;
     params.channels = num_channels;
+    /* Set before anything opens a probe encoder, which validates the layout. */
+    params.channel_layout = pce_layout;
     params.object_type = opts->object_type;
     params.stereo_mode = opts->joint_mode;
     params.flags = (opts->use_tns ? FAAC_FLAG_TNS : 0) | (opts->use_pns ? FAAC_FLAG_PNS : 0);
@@ -704,21 +734,16 @@ int run_encoding_session_ext(const encode_options_t *opts,
     }
 
     /* Hand integer PCM to the encoder as it is: one conversion pass instead of
-       two, and nothing for it to sanitize. The encoder reorders the standard
-       WAVE layout; custom channel positions are permuted here, in float. */
-    chanmap = mk_chan_map(num_channels, opts->center_channel, opts->lfe_channel);
-    bool standard_layout = num_channels < 3 ||
-        (opts->center_channel == 3 && opts->lfe_channel == 4);
-    params.channel_layout = standard_layout ? FAAC_LAYOUT_WAV : FAAC_LAYOUT_AAC;
-    /* A mask that differs would otherwise be coded by position without a word:
-       6.0 loses a full-range channel to the LFE low-pass, quad plays its
-       rear pair from the centre. -I means the caller chose the order. */
-    if (standard_layout && !wav_mask_matches_layout(num_channels, infile->channel_mask))
+       two, and nothing for it to sanitize. The encoder reorders the WAVE
+       layout; a --channels list in another order is permuted here, in float. */
+    /* A mask that differs is coded by position, which can put a channel on the
+       wrong speaker or low-pass it as the LFE, so say so. */
+    if (!pce && !wav_mask_matches_layout(num_channels, infile->channel_mask))
         log_msgf(log_cb, user_data, 1,
                  "Warning: the WAVE channel mask 0x%X does not match the %s order FAAC reads for %u channels.%s\n",
                  (unsigned)infile->channel_mask, wav_layout_name(num_channels), (unsigned)num_channels,
                  num_channels >= 6 ? " Channel 4 is coded as the LFE." : "");
-    bool native = standard_layout && wav_native_ok(infile) && !resample_active;
+    bool native = !chanmap && wav_native_ok(infile) && !resample_active;
     params.input_format = !native ? FAAC_INPUT_FLOAT :
                           infile->samplebytes == 2 ? FAAC_INPUT_16BIT : FAAC_INPUT_24BIT;
 
@@ -788,12 +813,7 @@ int run_encoding_session_ext(const encode_options_t *opts,
         FAIL("Out of memory!\n");
 
     if (chanmap && log_cb)
-    {
-        char msg[256];
-        snprintf(msg, sizeof(msg), "Remapping input channels: Center=%u, LFE=%u\n",
-                opts->center_channel, opts->lfe_channel);
-        log_cb(1, msg, user_data);
-    }
+        log_msgf(log_cb, user_data, 1, "Reordering input channels: %s\n", opts->channel_list);
 
     if (opts->container_mp4)
     {
@@ -864,8 +884,6 @@ int run_encoding_session_ext(const encode_options_t *opts,
             .rate_control = params.rate_control,
 
             .remapping_channels = (chanmap != NULL),
-            .center_channel = opts->center_channel,
-            .lfe_channel = opts->lfe_channel,
             .shortctl = opts->shortctl
         };
         session_start_cb(&sess_info, user_data);
@@ -884,7 +902,7 @@ int run_encoding_session_ext(const encode_options_t *opts,
     bool resampler_eof = false;
 
 #define read_pcm() (native ? wav_read_native(infile, pcmbuf, samples_per_frame) \
-                           : wav_read_float32(infile, pcmbuf, samples_per_frame, standard_layout ? NULL : chanmap))
+                           : wav_read_float32(infile, pcmbuf, samples_per_frame, chanmap))
 
     for (;;)
     {
@@ -909,7 +927,7 @@ int run_encoding_session_ext(const encode_options_t *opts,
                     int raw_read = 0;
                     if (should_read)
                     {
-                        raw_read = (int)wav_read_float32(infile, resample_in_buf, samples_per_frame, standard_layout ? NULL : chanmap);
+                        raw_read = (int)wav_read_float32(infile, resample_in_buf, samples_per_frame, chanmap);
                         const char *read_error = wav_read_error(infile, (size_t)raw_read);
                         if (read_error) FAIL("%s: %s\n", read_error, opts->input_filename);
                     }
@@ -1121,7 +1139,6 @@ cleanup:
     if (resample_out_buf) free(resample_out_buf);
     if (pcmbuf) free(pcmbuf);
     if (bitbuf) free(bitbuf);
-    if (chanmap) free(chanmap);
 
     if (opts->container_mp4 && mp4_is_open)
     {
