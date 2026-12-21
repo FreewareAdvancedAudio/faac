@@ -738,10 +738,10 @@ static faam_status reserve_track_id(const faam_io *io, uint32_t track_id)
 
 /* Everything that can reject the file is checked before the first write, so a container the
  * edit cannot extend is left as it was. */
-static ONE_COPY faam_status preflight(const faam_io *io, const faam_atom_ref *moov, const faam_atom_ref *mdat,
+static ONE_COPY faam_status preflight(const faam_io *io, const faam_atom_ref *moov, bool offsets_move,
                              uint64_t file_size, const chap_loc *loc)
 {
-    faam_status st = faam_atom_offsets_check(io, moov, mdat, file_size);
+    faam_status st = faam_atom_offsets_check(io, moov, offsets_move, file_size);
     if (st != FAAM_OK) return st;
     faam_atom_ref udta, chpl = { 0, 0 };
     st = find_in(io, moov, "udta", &udta);
@@ -787,7 +787,7 @@ static faam_status update_fragmented(const faam_io *io, const faam_chapter *chap
     if (!loc.owner.size || !loc.movie_ts) return FAAM_ERR_BAD_CONTAINER;
     if (!loc.has_chap && loc.max_id >= UINT32_MAX - 1) return FAAM_ERR_UNSUPPORTED;
     uint32_t track_id = loc.has_chap ? loc.chap_id : loc.max_id + 1;
-    if ((st = preflight(io, &moov, &mdat, file_size, &loc)) != FAAM_OK) return st;
+    if ((st = preflight(io, &moov, mdat.size > 0 && mdat.offset >= moov.offset, file_size, &loc)) != FAAM_OK) return st;
     if ((st = reject_unparsed_tail(io, file_size)) != FAAM_OK) return st;
     if ((st = find_in(io, &moov, "mvex", &mvex)) != FAAM_OK) return st;
     if (!faam_atom_children_fill(io, mvex.offset + 8, mvex.offset + mvex.size)) return FAAM_ERR_BAD_CONTAINER;
@@ -845,7 +845,10 @@ faam_status faam_update_chapters_stream(const faam_io *caller_io, const faam_cha
     uint32_t track_id = loc.has_chap ? loc.chap_id : loc.max_id + 1;
     if (!loc.movie_ts) return FAAM_ERR_BAD_CONTAINER;
     if ((st = faam_chapters_fit(chapters, count, loc.movie_ts, loc.movie_dur)) != FAAM_OK) return st;
-    if ((st = preflight(io, &moov, &mdat, file_size, &loc)) != FAAM_OK) return st;
+    /* write_trak() appends the chapter samples behind moov whatever the layout, so the offset
+     * tables are walked here; the file's own mdat position would skip the walk when mdat comes
+     * first and reject the file only after the first write. */
+    if ((st = preflight(io, &moov, true, file_size, &loc)) != FAAM_OK) return st;
 
     if ((st = ensure_tref(io, track_id)) != FAAM_OK) return st;
     if ((st = reserve_track_id(io, track_id)) != FAAM_OK) return st;

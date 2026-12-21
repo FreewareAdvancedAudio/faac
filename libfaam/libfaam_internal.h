@@ -348,8 +348,9 @@ int faam_atom_find_child(const faam_io *io, uint64_t range_start, uint64_t range
  */
 /* Whether growing moov could move every offset that names media: BAD_CONTAINER when a chunk
  * table or fragment index cannot be followed. Callers that write before they resize ask first,
- * so a refused edit leaves the file as it was. */
-faam_status faam_atom_offsets_check(const faam_io *io, const faam_atom_ref *moov, const faam_atom_ref *mdat,
+ * so a refused edit leaves the file as it was. offsets_move is whether media data sits behind moov
+ * or will be put there; only then do chunk tables need walking. */
+faam_status faam_atom_offsets_check(const faam_io *io, const faam_atom_ref *moov, bool offsets_move,
                                     uint64_t file_size);
 
 /* faam_atom_resize() for a new atom, which replaces nothing. A separate entry point, so the

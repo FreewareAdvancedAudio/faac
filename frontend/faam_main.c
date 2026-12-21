@@ -833,6 +833,8 @@ static inline uint32_t read_u32(const uint8_t *b) {
 /* Lists the boxes in [offset, end) of buf, which holds the file from file offset base on. */
 static void dump_atoms(const uint8_t *buf, uint64_t base, size_t offset, size_t end, int indent)
 {
+    /* Real files stop near depth 8; the cap bounds the stack and the indentation output. */
+    if (indent > 16) { printf("%*s[...] nesting too deep\n", 2 * indent, ""); return; }
     size_t cur = offset;
     while (cur + 8 <= end) {
         uint32_t size = read_u32(buf + cur);

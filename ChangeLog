@@ -1,3 +1,16 @@
+Unreleased
+
+	[ strnaier-cmyk ]
+	* libfaam no longer runs out of stack on a file with a long chain of
+	  nested trak, mdia, minf or stbl boxes: the chunk offset walk refuses a
+	  nest deeper than eight levels, so faam tag, faam chapter import and the
+	  in-place editors of the API fail with an error instead of crashing
+
+	[ Nils Schimmelmann ]
+	* A chapter import checks the chunk tables before it writes, where a file
+	  with mdat first was changed before it was refused. faam dump stops at 16
+	  levels of nesting and says so
+
 3.1 (Dec 17, 2026)
 
 	[ Nils Schimmelmann ]

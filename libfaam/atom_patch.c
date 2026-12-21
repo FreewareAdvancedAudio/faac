@@ -156,14 +156,24 @@ static bool shift_chunk_offsets(const faam_io *io, uint64_t box_offset, uint64_t
     return true;
 }
 
-/* stco/co64 tables live at most under moov > trak > mdia > minf > stbl; a
- * depth cap keeps a crafted nest of container boxes from exhausting the stack,
- * as MAX_BOX_DEPTH does for the demuxer's walk. */
+/* stco/co64 sit in stbl, four containers below moov (trak > mdia > minf > stbl). The walk
+ * refuses deeper nests instead of skipping them: a skipped subtree could hold an stco that then
+ * stays unshifted. Iterating over a fixed stack keeps a crafted nest from exhausting the C stack.
+ * Depth counts from moov's children as 0, unlike the demuxer's MAX_BOX_DEPTH. */
+#define MAX_PATCH_DEPTH 8
 static bool fixup_chunk_offsets(const faam_io *io, uint64_t start, uint64_t end,
-                                int64_t delta, uint64_t from, bool apply, int depth) {
-    if (depth > 8) return false;
+                                int64_t delta, uint64_t from, bool apply) {
+    uint64_t limit[MAX_PATCH_DEPTH];
+    unsigned depth = 0;
     uint64_t pos = start;
-    while (pos <= end && end - pos >= 8) {
+    for (;;) {
+        if (pos > end || end - pos < 8) {
+            if (depth == 0) return true;
+            /* A child ends exactly where its parent resumes. */
+            pos = end;
+            end = limit[--depth];
+            continue;
+        }
         char type[4];
         uint64_t size;
         bool wide;
@@ -176,11 +186,14 @@ static bool fixup_chunk_offsets(const faam_io *io, uint64_t start, uint64_t end,
         } else if (memcmp(type, "co64", 4) == 0) {
             if (!shift_chunk_offsets(io, pos, size, header_size, 8, delta, from, apply)) return false;
         } else if (is_offset_table_container(type)) {
-            if (!fixup_chunk_offsets(io, pos + header_size, pos + size, delta, from, apply, depth + 1)) return false;
+            if (depth == MAX_PATCH_DEPTH) return false;
+            limit[depth++] = end;
+            end = pos + size;
+            pos += header_size;
+            continue;
         }
         pos += size;
     }
-    return true;
 }
 
 /* Fragments name their data by absolute file position when tfhd carries a base_data_offset
@@ -265,12 +278,12 @@ faam_status faam_io_move_forward(const faam_io *io, uint8_t *buf, uint32_t cap,
     return FAAM_OK;
 }
 
-faam_status faam_atom_offsets_check(const faam_io *io, const faam_atom_ref *moov, const faam_atom_ref *mdat,
+faam_status faam_atom_offsets_check(const faam_io *io, const faam_atom_ref *moov, bool offsets_move,
                                     uint64_t file_size)
 {
     if (!moov || moov->size == 0) return FAAM_OK;
-    if (mdat && mdat->size > 0 && mdat->offset >= moov->offset &&
-        !fixup_chunk_offsets(io, moov->offset + 8, moov->offset + moov->size, 0, 0, false, 0))
+    if (offsets_move &&
+        !fixup_chunk_offsets(io, moov->offset + 8, moov->offset + moov->size, 0, 0, false))
         return FAAM_ERR_BAD_CONTAINER;
     if (!shift_fragment_offsets(io, moov->offset + moov->size, file_size, 0, false)) return FAAM_ERR_BAD_CONTAINER;
     return FAAM_OK;
@@ -316,10 +329,10 @@ faam_status faam_atom_resize(const faam_io *io,
          * layout cannot leave earlier chunk offsets partially adjusted. */
         uint64_t from = atom_offset + old_size;
         if (!fixup_chunk_offsets(io, moov->offset + 8, moov->offset + moov->size,
-                                 (int64_t)delta, from, false, 0))
+                                 (int64_t)delta, from, false))
             return FAAM_ERR_BAD_CONTAINER;
         if (!fixup_chunk_offsets(io, moov->offset + 8, moov->offset + moov->size,
-                                 (int64_t)delta, from, true, 0))
+                                 (int64_t)delta, from, true))
             return FAAM_ERR_IO_WRITE;
     }
 
