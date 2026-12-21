@@ -1,4 +1,4 @@
-Unreleased
+3.1.1 (Dec 21, 2026)
 
 	[ strnaier-cmyk ]
 	* libfaam no longer runs out of stack on a file with a long chain of
