@@ -10,6 +10,12 @@ Unreleased
 	* A chapter import checks the chunk tables before it writes, where a file
 	  with mdat first was changed before it was refused. faam dump stops at 16
 	  levels of nesting and says so
+	* faad reports the right duration and bitrate for HE-AAC v1 and v2 files in
+	  MP4: it counted frames at 1024 samples but divided by the doubled SBR
+	  rate, so the duration came out at half and the bitrate at double. The
+	  decoded audio was always correct. A decode cancelled before the first
+	  frame no longer leaves its output file behind, and the help and man page
+	  now say that --jump applies to ADTS as well as MP4
 
 3.1 (Dec 17, 2026)
 
