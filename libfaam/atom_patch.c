@@ -156,8 +156,12 @@ static bool shift_chunk_offsets(const faam_io *io, uint64_t box_offset, uint64_t
     return true;
 }
 
+/* stco/co64 tables live at most under moov > trak > mdia > minf > stbl; a
+ * depth cap keeps a crafted nest of container boxes from exhausting the stack,
+ * as MAX_BOX_DEPTH does for the demuxer's walk. */
 static bool fixup_chunk_offsets(const faam_io *io, uint64_t start, uint64_t end,
-                                int64_t delta, uint64_t from, bool apply) {
+                                int64_t delta, uint64_t from, bool apply, int depth) {
+    if (depth > 8) return false;
     uint64_t pos = start;
     while (pos <= end && end - pos >= 8) {
         char type[4];
@@ -172,7 +176,7 @@ static bool fixup_chunk_offsets(const faam_io *io, uint64_t start, uint64_t end,
         } else if (memcmp(type, "co64", 4) == 0) {
             if (!shift_chunk_offsets(io, pos, size, header_size, 8, delta, from, apply)) return false;
         } else if (is_offset_table_container(type)) {
-            if (!fixup_chunk_offsets(io, pos + header_size, pos + size, delta, from, apply)) return false;
+            if (!fixup_chunk_offsets(io, pos + header_size, pos + size, delta, from, apply, depth + 1)) return false;
         }
         pos += size;
     }
@@ -266,7 +270,7 @@ faam_status faam_atom_offsets_check(const faam_io *io, const faam_atom_ref *moov
 {
     if (!moov || moov->size == 0) return FAAM_OK;
     if (mdat && mdat->size > 0 && mdat->offset >= moov->offset &&
-        !fixup_chunk_offsets(io, moov->offset + 8, moov->offset + moov->size, 0, 0, false))
+        !fixup_chunk_offsets(io, moov->offset + 8, moov->offset + moov->size, 0, 0, false, 0))
         return FAAM_ERR_BAD_CONTAINER;
     if (!shift_fragment_offsets(io, moov->offset + moov->size, file_size, 0, false)) return FAAM_ERR_BAD_CONTAINER;
     return FAAM_OK;
@@ -312,10 +316,10 @@ faam_status faam_atom_resize(const faam_io *io,
          * layout cannot leave earlier chunk offsets partially adjusted. */
         uint64_t from = atom_offset + old_size;
         if (!fixup_chunk_offsets(io, moov->offset + 8, moov->offset + moov->size,
-                                 (int64_t)delta, from, false))
+                                 (int64_t)delta, from, false, 0))
             return FAAM_ERR_BAD_CONTAINER;
         if (!fixup_chunk_offsets(io, moov->offset + 8, moov->offset + moov->size,
-                                 (int64_t)delta, from, true))
+                                 (int64_t)delta, from, true, 0))
             return FAAM_ERR_IO_WRITE;
     }
 
