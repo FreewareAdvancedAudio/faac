@@ -105,6 +105,59 @@ failed:
     return 0;
 }
 
+/* Float input outside [-1, 1] (including Inf and NaN, as a float WAV can
+   carry) must clamp/silence in the integer formats, not overflow the
+   float-to-int conversion. Samples: +Inf, -Inf, NaN, FLT_MAX, 0.5. */
+static int run_float_case(faar_pcm_format_t format,
+                          const uint8_t *expected, size_t expected_size) {
+    static const uint8_t float_samples[] = {
+        0x00, 0x00, 0x80, 0x7f, 0x00, 0x00, 0x80, 0xff,
+        0x00, 0x00, 0xc0, 0x7f, 0xff, 0xff, 0x7f, 0x7f,
+        0x00, 0x00, 0x00, 0x3f
+    };
+    FILE *input = tmpfile();
+    FILE *output = tmpfile();
+    if (!check(input != NULL && output != NULL, "create temporary streams"))
+        goto failed;
+    if (!check(fwrite(float_samples, sizeof(float_samples), 1, input) == 1,
+               "write float input"))
+        goto failed;
+    rewind(input);
+
+    pcmfile_t pcm = {
+        .f = input, .channels = 1, .samplebytes = 4, .samplerate = 48000,
+        .samples = 5, .data_remaining = sizeof(float_samples),
+        .bounded_data = true, .bigendian = false, .isfloat = true,
+    };
+    faar_engine_options_t options = {
+        .output_rate = 48000, .quality = FAAR_QUALITY_GOOD,
+        .format = format, .dither = 0, .verbosity = 0, .write_wav = false,
+    };
+    faar_engine_stats_t stats;
+    if (!check(faar_engine_run(&pcm, output, &options, &stats) == 0,
+               "run resampler engine on float input"))
+        goto failed;
+    if (!check(fflush(output) == 0 && fseek(output, 0, SEEK_SET) == 0,
+               "rewind output"))
+        goto failed;
+    uint8_t actual[32];
+    if (!check(expected_size <= sizeof(actual) &&
+               fread(actual, 1, expected_size, output) == expected_size,
+               "read output PCM"))
+        goto failed;
+    if (!check(memcmp(actual, expected, expected_size) == 0,
+               "out-of-range float PCM encoding"))
+        goto failed;
+    fclose(input);
+    fclose(output);
+    return 1;
+
+failed:
+    if (input) fclose(input);
+    if (output) fclose(output);
+    return 0;
+}
+
 int main(void) {
     static const uint8_t expected_s16[] = {
         0x00, 0x00, 0xe8, 0x03, 0x18, 0xfc, 0xff, 0x7f
@@ -122,5 +175,17 @@ int main(void) {
     ok &= run_case(FAAR_PCM_S16LE, 1, expected_s16, sizeof(expected_s16));
     ok &= run_case(FAAR_PCM_S24LE, 0, expected_s24, sizeof(expected_s24));
     ok &= run_case(FAAR_PCM_F32LE, 0, expected_f32, sizeof(expected_f32));
+
+    static const uint8_t expected_float_s16[] = {
+        0xff, 0x7f, 0x00, 0x80, 0x00, 0x00, 0xff, 0x7f, 0x00, 0x40
+    };
+    static const uint8_t expected_float_s24[] = {
+        0xff, 0xff, 0x7f, 0x00, 0x00, 0x80, 0x00, 0x00, 0x00,
+        0xff, 0xff, 0x7f, 0x00, 0x00, 0x40
+    };
+    ok &= run_float_case(FAAR_PCM_S16LE, expected_float_s16,
+                         sizeof(expected_float_s16));
+    ok &= run_float_case(FAAR_PCM_S24LE, expected_float_s24,
+                         sizeof(expected_float_s24));
     return ok ? 0 : 1;
 }

@@ -68,9 +68,13 @@ static int write_output_frames(FILE *fout, const float *samples, uint8_t *raw_ou
     for (size_t i = 0; i < sample_count; i++) {
         float val = samples[i];
 
+        /* Clamp before the integer conversions below: casting an out-of-range
+           or NaN float to int32_t is undefined behavior. */
+        if (val > 1.0f) val = 1.0f;
+        if (val < -1.0f) val = -1.0f;
+        if (val != val) val = 0.0f;
+
         if (fmt == FAAR_PCM_F32LE) {
-            if (val > 1.0f) val = 1.0f;
-            if (val < -1.0f) val = -1.0f;
             uint32_t bits;
             memcpy(&bits, &val, sizeof(bits));
             raw_out_buf[4 * i + 0] = (uint8_t)bits;
