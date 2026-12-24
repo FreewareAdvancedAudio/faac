@@ -312,11 +312,11 @@ pcmfile_t *wav_open_read_ex(const char *name, bool rawinput, wav_open_error_t *e
      no float flag of its own -- isfloat stays false, its memset() default. */
   if (!rawinput)
   {
-    if (le16toh(wave.Format.wFormatTag) == WAVE_FORMAT_FLOAT) {
-      sndf->isfloat = true;
-    } else {
-      sndf->isfloat = (wave.SubFormat[0] == WAVE_FORMAT_FLOAT);
-    }
+    /* SubFormat only names the sample format for WAVE_FORMAT_EXTENSIBLE;
+       a plain PCM/float fmt chunk may carry arbitrary extra bytes there. */
+    sndf->isfloat = le16toh(wave.Format.wFormatTag) == WAVE_FORMAT_FLOAT ||
+        (le16toh(wave.Format.wFormatTag) == WAVE_FORMAT_EXTENSIBLE &&
+         wave.SubFormat[0] == WAVE_FORMAT_FLOAT);
     if (le16toh(wave.Format.wFormatTag) == WAVE_FORMAT_EXTENSIBLE)
       sndf->channel_mask = le32toh(wave.dwChannelMask);
   }

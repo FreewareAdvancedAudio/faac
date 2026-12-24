@@ -127,11 +127,42 @@ static bool check_float_endian(void)
     return true;
 }
 
+/* A plain PCM fmt chunk with extra bytes whose SubFormat position holds
+   the float tag must still decode as integer PCM: SubFormat only applies
+   to WAVE_FORMAT_EXTENSIBLE. */
+static bool check_pcm_extra_fmt_bytes(const char *path)
+{
+    FILE *f = cli_fopen(path, "wb+");
+    if (!f) return false;
+    bool ok = write_tag(f, "RIFF") && write_u32(f, 0) && write_tag(f, "WAVE") &&
+              write_tag(f, "fmt ") && write_u32(f, 40) &&
+              write_u16(f, 1) && write_u16(f, 1) && write_u32(f, 48000) &&
+              write_u32(f, 192000) && write_u16(f, 4) && write_u16(f, 32) &&
+              write_u16(f, 22) && write_u16(f, 32) && write_u32(f, 0x4) &&
+              fputc(3, f) != EOF;
+    for (int i = 0; ok && i < 15; i++)
+        ok = fputc(0, f) != EOF;
+    ok = ok && write_tag(f, "data") && write_u32(f, 4) &&
+         write_u32(f, 0x40000000);
+    if (fclose(f) != 0) ok = false;
+    if (!ok) return false;
+
+    pcmfile_t *in = wav_open_read(path, false);
+    if (!in) return false;
+    float sample = 0;
+    ok = !in->isfloat && wav_read_float32(in, &sample, 1, NULL) == 1 &&
+         sample == 0.5f;
+    wav_close(in);
+    return ok;
+}
+
 int main(int argc, char **argv)
 {
     if (argc != 2) return 1;
     bool ok = check_float_endian();
     if (!ok) fprintf(stderr, "float endian check failed\n");
+    if (ok && !(ok = check_pcm_extra_fmt_bytes(argv[1])))
+        fprintf(stderr, "PCM extra fmt bytes check failed\n");
     if (ok) ok = check_fixture(argv[1], 4, 0);
 #ifndef _WIN32
     if (ok && !sparse_files_supported(argv[1])) {
