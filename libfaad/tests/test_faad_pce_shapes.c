@@ -16,14 +16,15 @@
 /* The speaker layout a PCE in an AudioSpecificConfig describes, as the decoder
  * reports it before any frame is decoded. The shape check once failed only in
  * an optimized build with link-time optimization, so this runs through the
- * library the way it is built. */
+ * library the way it is built. A PCE inside a frame can also change how the
+ * next elements are placed; no output slot may then be filled twice. */
 #include <stdint.h>
 #include <string.h>
 #include "faad3.h"
 #include "../../tests/ftest.h"
 
 typedef struct {
-    uint8_t data[32];
+    uint8_t data[128];
     uint32_t bits;
 } bitwriter;
 
@@ -126,6 +127,150 @@ static void check_channel_config(uint32_t cfg_val, uint32_t channels, uint32_t m
     faad_decoder_close(&dec);
 }
 
+static void put_ics(bitwriter *w)
+{
+    put(w, 100, 8);                   /* global_gain */
+    put(w, 0, 1);                     /* ics_reserved_bit */
+    put(w, 0, 2);                     /* long window */
+    put(w, 0, 1);                     /* window shape */
+    put(w, 0, 6);                     /* max_sfb 0: silence */
+    put(w, 0, 1);                     /* no prediction */
+    put(w, 0, 3);                     /* no pulse, TNS or gain control */
+}
+
+/* A single channel element, or an LFE, which has the same syntax. */
+static void put_mono(bitwriter *w, uint32_t id, uint32_t tag)
+{
+    put(w, id, 3);
+    put(w, tag, 4);
+    put_ics(w);
+}
+
+static void put_pair(bitwriter *w, uint32_t tag)
+{
+    put(w, 1, 3);
+    put(w, tag, 4);
+    put(w, 0, 1);                     /* no common window */
+    put_ics(w);
+    put_ics(w);
+}
+
+static void put_pce(bitwriter *w, uint32_t front, uint32_t side, uint32_t back, uint32_t lfe, const element *e)
+{
+    put(w, 5, 3);                     /* ID_PCE */
+    put(w, 0, 4);                     /* element_instance_tag */
+    put(w, 1, 2);                     /* profile: LC */
+    put(w, 3, 4);                     /* 48 kHz */
+    put(w, front, 4);
+    put(w, side, 4);
+    put(w, back, 4);
+    put(w, lfe, 2);
+    put(w, 0, 3);                     /* assoc data */
+    put(w, 0, 4);                     /* coupling channels */
+    put(w, 0, 3);                     /* no mixdown */
+    for (uint32_t i = 0; i < front + side + back; i++) {
+        put(w, e[i].pair, 1);
+        put(w, e[i].tag, 4);
+    }
+    for (uint32_t i = 0; i < lfe; i++) put(w, 0, 4);
+    while (w->bits % 8) put(w, 0, 1);
+    put(w, 0, 8);                     /* no comment */
+}
+
+/* 7.1 places elements by tag. Two front centres have no layout, so elements
+ * that follow such a PCE are placed in order. */
+static void put_pce_by_tag(bitwriter *w)
+{
+    static const element e[] = { {0,0}, {1,0}, {1,1}, {1,2} };
+    put_pce(w, 2, 1, 1, 1, e);
+}
+
+static void put_pce_in_order(bitwriter *w)
+{
+    static const element e[] = { {0,0}, {0,1} };
+    put_pce(w, 2, 0, 0, 0, e);
+}
+
+enum { ID_MONO = 0, ID_SUB = 3 };
+
+static void frame_valid(bitwriter *w)
+{
+    put_pce_by_tag(w);
+    put_mono(w, ID_MONO, 0);
+    put_pair(w, 0);
+    put_pair(w, 1);
+    put_pair(w, 2);
+    put_mono(w, ID_SUB, 0);
+}
+
+/* Fills slots 5 to 7 twice: eleven channels for eight buffers. */
+static void frame_too_many_channels(bitwriter *w)
+{
+    put_pce_by_tag(w);
+    put_pair(w, 1);
+    put_pair(w, 2);
+    put_mono(w, ID_SUB, 0);
+    put_pce_in_order(w);
+    for (uint32_t tag = 3; tag < 6; tag++) put_mono(w, ID_MONO, tag);
+    put_pce_by_tag(w);
+    put_mono(w, ID_MONO, 0);
+    put_pair(w, 0);
+}
+
+/* Ten elements, for a list of coupling targets that holds eight. */
+static void frame_too_many_elements(bitwriter *w)
+{
+    static const element six[] = { {1,0}, {1,1}, {1,2}, {0,0} };
+    static const element two[] = { {0,9}, {0,10} };
+    put_pce(w, 1, 1, 2, 1, six);
+    put_mono(w, ID_MONO, 0);
+    put_mono(w, ID_SUB, 0);
+    put_pce_in_order(w);
+    for (uint32_t tag = 3; tag < 9; tag++) put_mono(w, ID_MONO, tag);
+    put_pce(w, 1, 0, 1, 0, two);
+    put_mono(w, ID_MONO, 9);
+    put_mono(w, ID_MONO, 10);
+    put_pce_in_order(w);
+}
+
+static void check_frame(const char *name, void (*body)(bitwriter *), int concealed)
+{
+    static uint8_t pcm[2048 * 8 * sizeof(int16_t)];  /* room for SBR output */
+    bitwriter w;
+    memset(&w, 0, sizeof(w));
+    put(&w, 0xfff, 12);               /* ADTS sync word */
+    put(&w, 1, 4);                    /* MPEG-4, layer 0, no CRC */
+    put(&w, 1, 2);                    /* profile: LC */
+    put(&w, 3, 4);                    /* 48 kHz */
+    put(&w, 0, 1);
+    put(&w, 0, 3);                    /* channel_configuration 0: PCE in the frame */
+    put(&w, 0, 4);
+    put(&w, 0, 13);                   /* aac_frame_length, set below */
+    put(&w, 0x7ff, 11);
+    put(&w, 0, 2);
+    body(&w);
+    put(&w, 7, 3);                    /* ID_END */
+    while (w.bits % 8) put(&w, 0, 1);
+    uint32_t len = w.bits / 8;
+    FT_REQUIRE(len + 8 <= sizeof(w.data));
+    len += 8;                         /* zero padding for the bit reader */
+    w.data[3] |= (uint8_t)(len >> 11);
+    w.data[4] = (uint8_t)(len >> 3);
+    w.data[5] |= (uint8_t)((len & 7) << 5);
+
+    faad_config cfg;
+    faad_decoder *dec = NULL;
+    uint32_t used = 0, written = 0, flags = 0;
+    FT_REQUIRE(faad_config_init(&cfg, sizeof(cfg)) == FAAD_OK);
+    cfg.stream_format = FAAD_STREAM_ADTS;
+    cfg.output_format = FAAD_OUTPUT_16BIT;
+    FT_REQUIRE(faad_decoder_open(&cfg, NULL, 0, &dec) == FAAD_OK);
+    FT_REQUIRE(faad_decode_frame(dec, w.data, len, &used, pcm, sizeof(pcm), &written, &flags) == FAAD_OK);
+    if (!!(flags & FAAD_FRAME_CONCEALED) != concealed) fprintf(stderr, "%s\n", name);
+    FT_CHECK_INT(!!(flags & FAAD_FRAME_CONCEALED), concealed);
+    faad_decoder_close(&dec);
+}
+
 int main(void)
 {
     faad_library_info lib = { .struct_size = sizeof(lib) };
@@ -135,5 +280,8 @@ int main(void)
         check_shape(&shapes[i]);
     check_channel_config(11, 7, 0x13f); /* 6.1 */
     check_channel_config(12, 8, 0x63f); /* 7.1 side/back */
+    check_frame("valid 7.1", frame_valid, 0);
+    check_frame("too many channels", frame_too_many_channels, 1);
+    check_frame("too many elements", frame_too_many_elements, 1);
     return ft_done();
 }
