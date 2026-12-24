@@ -129,7 +129,11 @@ void parse_quality_or_bitrate(const char *text, bool is_bitrate_mode,
 
     if (is_bitrate_mode)
     {
-        opts->bit_rate = (val > 0) ? (uint32_t)(val * 1000) : DEFAULT_ABR_KBPS * 1000;
+        /* The library rejects rates above its maximum; keep the kbps-to-bps
+           conversion from overflowing first. */
+        if (val > (int)(UINT32_MAX / 1000))
+            val = (int)(UINT32_MAX / 1000);
+        opts->bit_rate = (val > 0) ? (uint32_t)val * 1000u : DEFAULT_ABR_KBPS * 1000;
         opts->quant_quality = 0;
     }
     else
