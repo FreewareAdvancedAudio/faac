@@ -396,6 +396,11 @@ def run_all(t, d):
           "faac --stream-format auto resets a prior -a")
     r = t.run(t.faac, ["-v0", "--stream-format", "bogus", "-o", "x.aac", "s.wav"], d)
     check(r.returncode != 0, "faac rejects an unknown --stream-format")
+    # A negative cap must be rejected, not clamped into a tiny positive rate:
+    # (uint32_t)(-4294967 * 1000) is 296 bps, which VBR would accept as a cap.
+    r = t.run(t.faac, ["-v0", "-q", "100", "--cap-rate", "-4294967", "-o", "cap.m4a", "s.wav"], d)
+    check(r.returncode == 1 and b"Invalid --cap-rate" in r.stderr and no_output(d, "cap.m4a"),
+          "faac rejects a negative --cap-rate")
 
     # Raw PCM spellings.
     raw_pcm_data = bytes(range(256)) * 100
