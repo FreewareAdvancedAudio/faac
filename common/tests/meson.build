@@ -11,3 +11,7 @@ test_common_fft = executable('test_fft', 'test_fft.c',
     include_directories: common_inc,
     dependencies: [libm, codec_dep])
 test('test_unit_common_fft', test_common_fft)
+
+test_common_asc_codec = executable('test_asc_codec', 'test_asc_codec.c',
+    include_directories: common_inc)
+test('test_unit_common_asc_codec', test_common_asc_codec)
