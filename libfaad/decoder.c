@@ -202,7 +202,6 @@ static uint32_t element_slot(faad_decoder *dec, uint32_t type, uint32_t tag, uin
     (void)dec; (void)type; (void)tag; (void)occupied;
     return ch_idx;
 }
-#define SLOTS_BY_TAG(dec) 0
 #endif
 
 static bool downmix_mode_is_valid(enum faad_downmix_mode mode)
