@@ -270,10 +270,8 @@ void BlockSwitch(CoderInfo * coderInfo, PsyInfo * psyInfo, unsigned int numChann
   unsigned int channel;
   int desire = ONLY_LONG_WINDOW;
 
-  /* Use the same block type for all channels
-     If there is 1 channel that wants a short block,
-     use a short block on all channels.
-   */
+  /* A pair shares its window, so one channel that wants short blocks takes
+     both along. */
   for (channel = 0; channel < numChannels; channel++)
   {
     if (psyInfo[channel].block_type == ONLY_SHORT_WINDOW)
