@@ -3,6 +3,8 @@ Unreleased
 	[ Nils Schimmelmann ]
 	* libfaad gives the topmost bands of some HE-AAC streams the right gain.
 	  They were wrong when the last SBR patch was too narrow to be used
+	* faac, faad and faam load the system's locale only when a tag has to be
+	  converted, which saves up to about half a megabyte of memory on Linux
 
 3.1.2 (Dec 24, 2026)
 
