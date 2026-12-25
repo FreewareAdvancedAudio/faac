@@ -261,6 +261,18 @@ int faacEncApplyConfig(faacEncStruct* hEncoder)
         SbrContextResolveRate(hEncoder->sbrContext, &hEncoder->sampleRate, &hEncoder->sampleRateIdx, &hEncoder->srInfo);
     }
 
+    /* Only the coded channels: Parametric Stereo has one for two inputs. */
+    if (!FilterBankInit(hEncoder))
+        return -1;
+    for (unsigned int channel = 0; channel < CoreChannels(config->aacObjectType, hEncoder->numChannels); channel++)
+        for (int buf = 0; buf < 4; buf++) {
+            float *samples = (float *)AllocMemory(FRAME_LEN * sizeof(float));
+            if (!samples)
+                return -1;
+            memset(samples, 0, FRAME_LEN * sizeof(float));
+            hEncoder->audioFIFO[channel][buf] = samples;
+        }
+
     /* MaxBitrate() is already per channel, and its frame is FRAME_LEN samples
      * at the core rate -- so the clamp has to follow the HE-AAC resolution
      * above, which halves that rate. */
@@ -489,27 +501,9 @@ faacEncHandle faacEncOpen(unsigned long sampleRate,
 
     for (channel = 0; channel < numChannels; channel++)
 	{
-        int buf;
         hEncoder->coderInfo[channel].block_type = ONLY_LONG_WINDOW;
         hEncoder->coderInfo[channel].groups.n = 1;
         hEncoder->coderInfo[channel].groups.len[0] = 1;
-
-        for (buf = 0; buf < 4; buf++) {
-            hEncoder->audioFIFO[channel][buf] = (float*)AllocMemory(FRAME_LEN*sizeof(float));
-            if (!hEncoder->audioFIFO[channel][buf])
-            {
-                faacEncClose(hEncoder);
-                return NULL;
-            }
-            memset(hEncoder->audioFIFO[channel][buf], 0, FRAME_LEN*sizeof(float));
-        }
-    }
-
-    /* Rate-dependent state is initialized by ApplyConfig after resolution.
-     * Close accepts the zeroed psychoacoustic state if allocation fails here. */
-    if (!FilterBankInit(hEncoder)) {
-        faacEncClose(hEncoder);
-        return NULL;
     }
 
     /* Return handle */

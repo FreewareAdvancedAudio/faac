@@ -47,6 +47,7 @@ void PsHybridAnalyze(PsHybrid *, float[2][3][44][2], float[2][4][PS_BANDS],
 
 typedef struct PsCarrier {
     float history[2][256], overlap[256], window[512], invWindowPower[256];
+    float work[1024], spectrum[1024]; /* scratch, too large for small task stacks */
     int initialized;
     /* how much of the frame is mixed in time instead: see PsMeasureCarrier */
     bool mixing;
