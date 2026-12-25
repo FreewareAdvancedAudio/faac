@@ -188,14 +188,6 @@ int faacEncGetDecoderSpecificInfo(faacEncHandle hpEncoder, unsigned char *buf)
 }
 
 
-/* SBR analysis looks back beyond the frame at the front of the input FIFO. */
-static unsigned int inputHistory(const faacEncStruct *hEncoder)
-{
-    if (!IsSBR(hEncoder->config.aacObjectType))
-        return 0;
-    return SBR_QMF_HIST_LEN + (IsPS(hEncoder->config.aacObjectType) ? PS_CARRIER_DELAY : 0);
-}
-
 /* Called once on a fresh handle with parameters validated by the facade.
  * Resolve the profile and initialize only its final configuration. Returns 1
  * on success, 0 for an unsupported core rate, -1 on allocation failure. */
@@ -364,20 +356,8 @@ int faacEncApplyConfig(faacEncStruct* hEncoder)
         hEncoder->config.bandWidth = SbrContextGetXOverBandwidth(sCtx);
     }
 
-    /* Input FIFO: holds one frame plus up to one full incoming chunk of leftover.
-     * HE-AAC frames are 2*FRAME_LEN (the dual-rate core runs at Fs/2), LC is
-     * FRAME_LEN. Allocate for the resolved profile once. */
     {
-        unsigned int cap = 2 * faacFrameSamples(hEncoder), history = inputHistory(hEncoder);
         unsigned int channel;
-        for (channel = 0; channel < hEncoder->numChannels; channel++)
-        {
-            float *block = (float *)AllocMemory((history + cap) * sizeof(float));
-            if (!block) return -1;
-            memset(block, 0, history * sizeof(float));
-            hEncoder->inputFifo[channel] = block + history;
-        }
-        hEncoder->inputFifoCap  = cap;
         /* HE-AAC's pipeline delay is 3*FRAME_LEN - 31 full-rate samples, an odd
          * count the core-rate container timescale cannot express. One zero
          * sample ahead of the stream makes it even, so gapless trimming is
@@ -385,7 +365,7 @@ int faacEncApplyConfig(faacEncStruct* hEncoder)
         hEncoder->inputFifoFill = 0;
         if (IsSBR(hEncoder->config.aacObjectType)) {
             for (channel = 0; channel < hEncoder->numChannels; channel++)
-                hEncoder->inputFifo[channel][0] = 0.0f;
+                hEncoder->freqBuff[channel][0] = 0.0f;
             hEncoder->inputFifoFill = 1;
         }
     }
@@ -511,72 +491,44 @@ faacEncHandle faacEncOpen(unsigned long sampleRate,
 }
 
 
-/* Append the caller's (interleaved) input to the per-channel input FIFO,
- * de-interleaving and converting to float once here so the rest of the
- * encoder is agnostic to the input format. samplesInput may be any count that
- * fits the FIFO; returns -1 on overflow or an invalid format. */
-static int appendInputFifo(faacEncStruct *hEncoder, int32_t *inputBuffer,
-                           unsigned int samplesInput)
+static size_t SampleBytes(unsigned int format)
 {
-    unsigned int numChannels = hEncoder->numChannels;
-    unsigned int spch = samplesInput / numChannels;
-    unsigned int channel, i;
+    return format == INPUT_16BIT ? 2 : format == INPUT_24BIT ? 3 : 4;
+}
 
-    if (spch == 0) return 0;
-    if (hEncoder->inputFifoFill + spch > hEncoder->inputFifoCap) return -1;
+/* Append spch samples per channel of the caller's (interleaved) input to the
+ * frame being collected, de-interleaving and converting to float once here so the
+ * rest of the encoder is agnostic to the input format. Returns -1 if the format
+ * is invalid. */
+static int appendInputFifo(faacEncStruct *hEncoder, const uint8_t *inputBuffer, unsigned int spch)
+{
+    const unsigned int format = hEncoder->config.inputFormat;
+    const size_t bytes = SampleBytes(format), stride = bytes * hEncoder->numChannels;
 
-    for (channel = 0; channel < numChannels; channel++) {
-        float *dst = hEncoder->inputFifo[channel] + hEncoder->inputFifoFill;
-        switch (hEncoder->config.inputFormat) {
-            case INPUT_16BIT: {
-                short *src = (short *)inputBuffer + hEncoder->config.channel_map[channel];
-                for (i = 0; i < spch; i++) { dst[i] = (float)*src; src += numChannels; }
-                break;
+    if (!spch)
+        return 0;
+
+    for (unsigned int channel = 0; channel < hEncoder->numChannels; channel++) {
+        float *dst = hEncoder->freqBuff[channel] + hEncoder->inputFifoFill;
+        const uint8_t *src = inputBuffer + bytes * (size_t)hEncoder->config.channel_map[channel];
+        for (unsigned int i = 0; i < spch; i++, src += stride) {
+            float x;
+            switch (format) {
+                case INPUT_16BIT: x = (float)*(const int16_t *)(const void *)src; break;
+                case INPUT_24BIT: x = (1.0f / 256) * (float)read_pcm24(src, FAAC_BIG_ENDIAN); break;
+                case INPUT_32BIT: x = (1.0f / 256) * (float)*(const int32_t *)(const void *)src; break;
+                case INPUT_FLOAT:
+                    x = 32768.0f * *(const float *)(const void *)src;
+                    /* NaN, Inf and anything past the limit is not audio. */
+                    if (!(fabsf(x) < FLOAT_INPUT_LIMIT)) x = 0.0f;
+                    break;
+                default: return -1;
             }
-            case INPUT_24BIT: {
-                const uint8_t *src_base = (const uint8_t *)inputBuffer;
-                for (i = 0; i < spch; i++) {
-                    const uint8_t *src = src_base + (i * numChannels + hEncoder->config.channel_map[channel]) * 3;
-                    int32_t s = read_pcm24(src, FAAC_BIG_ENDIAN);
-                    dst[i] = (1.0f / 256.0f) * (float)s;
-                }
-                break;
-            }
-            case INPUT_32BIT: {
-                int32_t *src = (int32_t *)inputBuffer + hEncoder->config.channel_map[channel];
-                for (i = 0; i < spch; i++) { dst[i] = (1.0f/256) * (float)*src; src += numChannels; }
-                break;
-            }
-            case INPUT_FLOAT: {
-                float *src = (float *)inputBuffer + hEncoder->config.channel_map[channel];
-                for (i = 0; i < spch; i++) { dst[i] = 32768.0f * *src; src += numChannels; }
-                /* Not audio: silence NaN, Inf and anything past the limit. A
-                 * separate pass because the conditional store keeps the
-                 * compiler from unrolling it. */
-                for (i = 0; i < spch; i++)
-                    if (!(fabsf(dst[i]) < FLOAT_INPUT_LIMIT))
-                        dst[i] = 0.0f;
-                break;
-            }
-            default: return -1;
+            dst[i] = x;
         }
     }
     hEncoder->inputFifoFill += spch;
     return 0;
-}
-
-/* Drop n samples/channel from the front of the FIFO, shifting the leftover down. */
-static void consumeInputFifo(faacEncStruct *hEncoder, unsigned int n)
-{
-    unsigned int numChannels = hEncoder->numChannels;
-    unsigned int channel, rem;
-
-    if (n > hEncoder->inputFifoFill) n = hEncoder->inputFifoFill;
-    rem = hEncoder->inputFifoFill - n;
-    if (rem)
-        for (channel = 0; channel < numChannels; channel++)
-            memmove(hEncoder->inputFifo[channel], hEncoder->inputFifo[channel] + n, rem * sizeof(float));
-    hEncoder->inputFifoFill = rem;
 }
 
 int faacEncClose(faacEncHandle hpEncoder)
@@ -649,8 +601,6 @@ int faacEncClose(faacEncHandle hpEncoder)
             if (hEncoder->audioFIFO[channel][buf])
                 FreeMemory(hEncoder->audioFIFO[channel][buf]);
         }
-		if (hEncoder->inputFifo[channel])
-			FreeMemory (hEncoder->inputFifo[channel] - inputHistory(hEncoder));
         if (hEncoder->peakSnap[channel])
             FreeMemory(hEncoder->peakSnap[channel]);
     }
@@ -676,7 +626,7 @@ static void doHEAACFrame(faacEncStruct *hEncoder, unsigned int realPerCh,
                          float *heHalfRate[MAX_CHANNELS])
 {
     SbrContextProcessFrame(hEncoder->sbrContext, hEncoder->numChannels, hEncoder->isLfeChannel, (int)realPerCh,
-                           (int)hEncoder->flushFrame, hEncoder->inputFifo, heHalfRate);
+                           (int)hEncoder->flushFrame, hEncoder->freqBuff, heHalfRate);
 }
 
 /* Admission gate: TNS shapes noise along the temporal envelope, so a window
@@ -737,14 +687,10 @@ static void RestorePassState(faacEncStruct *hEncoder, CoderInfo *coderInfo,
     }
 }
 
-int faacEncEncode(faacEncHandle hpEncoder,
-                          int32_t *inputBuffer,
-                          unsigned int samplesInput,
-                          unsigned char *outputBuffer,
-                          unsigned int bufferSize
-                          )
+/* Encodes at most one frame, if a whole one is collected or while flushing. */
+static int encodeFrame(faacEncStruct *hEncoder, int flushing, unsigned char *outputBuffer,
+                       unsigned int bufferSize)
 {
-    faacEncStruct* hEncoder = (faacEncStruct*)hpEncoder;
     unsigned int channel;
     int frameBytes;
 
@@ -766,25 +712,12 @@ int faacEncEncode(faacEncHandle hpEncoder,
         shortctl = SHORTCTL_NOLONG;
     int maxqual = hEncoder->config.outputFormat ? MAXQUALADTS : MAXQUAL;
 
-    /* The input FIFO decouples the caller's chunk size from the encoder frame
-     * size: append whatever we were handed, then emit at most one frame. A frame
-     * is mult*FRAME_LEN samples/channel (mult==2 for HE-AAC, whose dual-rate core
-     * runs at Fs/2; 1 for LC). While fewer than a full frame is
-     * buffered we just return 0 without touching any per-frame state, so the
-     * encoder behaves identically regardless of the caller's chunk size. */
     unsigned int frameSamplesPerCh = faacFrameSamples(hEncoder);
-    int flushing = (samplesInput == 0 || inputBuffer == NULL);
 
     /* SBR's coded-payload ring (frameFIFO) trails the core FIFO by one
      * extra tick, so HE-AAC needs one more flush tick than LC to drain. */
     unsigned int flushBudget = (IsSBR(hEncoder->config.aacObjectType)) ?
         SBR_FRAME_FIFO : (LOOKAHEAD_DEPTH + 1);
-
-    if (samplesInput > 0 && inputBuffer != NULL)
-    {
-        if (appendInputFifo(hEncoder, inputBuffer, samplesInput) < 0)
-            return -1;
-    }
 
     /* A 0-byte return is ambiguous during end-of-stream flushing. While flushing,
      * absorb no-output pipeline priming ticks internally until an encoded frame
@@ -812,8 +745,8 @@ int faacEncEncode(faacEncHandle hpEncoder,
         if (hEncoder->flushFrame > flushBudget)
             return 0;
 
-        /* Automatic DRC loudness measurement on incoming full-rate PCM frame in inputFifo */
-        DrcProcessFrame(hEncoder, realPerCh > 0 ? hEncoder->inputFifo : NULL,
+        /* Automatic DRC loudness measurement on incoming full-rate PCM frame */
+        DrcProcessFrame(hEncoder, realPerCh > 0 ? hEncoder->freqBuff : NULL,
                         (uint32_t)(realPerCh > 0 ? realPerCh : 0));
 
         /* HE-AAC: run SBR + downsample first; the core then encodes heHalfRate.
@@ -848,7 +781,7 @@ int faacEncEncode(faacEncHandle hpEncoder,
                 /* LC: take one frame from the FIFO front (already float),
                  * silence-padding a short final frame. */
                 unsigned int spc = ((unsigned int)realPerCh < FRAME_LEN) ? (unsigned int)realPerCh : FRAME_LEN;
-                memcpy(hEncoder->audioFIFO[channel][FIFO_AHEAD2], hEncoder->inputFifo[channel], spc * sizeof(float));
+                memcpy(hEncoder->audioFIFO[channel][FIFO_AHEAD2], hEncoder->freqBuff[channel], spc * sizeof(float));
                 if (spc < FRAME_LEN)
                     memset(hEncoder->audioFIFO[channel][FIFO_AHEAD2] + spc, 0, (FRAME_LEN - spc) * sizeof(float));
             }
@@ -868,10 +801,8 @@ int faacEncEncode(faacEncHandle hpEncoder,
             }
         }
 
-        /* Drop the consumed frame from the FIFO front (both the LC copy and the
-         * HE doHEAACFrame read the leading frameSamplesPerCh samples). */
-        if (realPerCh > 0)
-            consumeInputFifo(hEncoder, frameSamplesPerCh);
+        /* The input is consumed: from here on freqBuff takes the spectrum. */
+        hEncoder->inputFifoFill = 0;
 
         if (hEncoder->frameNum > LOOKAHEAD_DEPTH)
             break;
@@ -1172,6 +1103,39 @@ int faacEncEncode(faacEncHandle hpEncoder,
                                                           hEncoder->aacquantCfg.quality, maxqual);
 
     return frameBytes;
+}
+
+/* Takes any number of samples up to a frame and emits at most one frame, so the
+ * output does not depend on the caller's chunk size. A frame is collected in
+ * freqBuff, which encoding it overwrites: input beyond it stays in the caller's
+ * buffer until then. */
+int faacEncEncode(faacEncHandle hpEncoder, int32_t *inputBuffer, unsigned int samplesInput,
+                  unsigned char *outputBuffer, unsigned int bufferSize)
+{
+    faacEncStruct *hEncoder = (faacEncStruct *)hpEncoder;
+    const uint8_t *input = (const uint8_t *)inputBuffer;
+    unsigned int spch = input ? samplesInput / hEncoder->numChannels : 0;
+    unsigned int frame = faacFrameSamples(hEncoder), now;
+
+    if (hEncoder->inputFifoFill + spch > 2 * frame)
+        return -1;
+    now = hEncoder->inputFifoFill < frame ? min(spch, frame - hEncoder->inputFifoFill) : 0;
+
+    for (int written = 0, encoded = 0;; encoded = 1) {
+        if (appendInputFifo(hEncoder, input, now) < 0)
+            return -1;
+        if (encoded)
+            return written;
+        written = encodeFrame(hEncoder, samplesInput == 0 || !input, outputBuffer, bufferSize);
+        if (hEncoder->inputFifoFill >= frame)
+            /* Drained by a flush, the encoder left the frame there. Only count
+             * what follows, until the limit above refuses it. */
+            hEncoder->inputFifoFill += spch - now;
+        if (spch == now || hEncoder->inputFifoFill >= frame)
+            return written;
+        input += (size_t)now * hEncoder->numChannels * SampleBytes(hEncoder->config.inputFormat);
+        now = spch - now;
+    }
 }
 
 
