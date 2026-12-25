@@ -14,6 +14,7 @@ Unreleased
 	* CBR and a peak bitrate encode speech with a quarter to 40% fewer
 	  instructions, as frames that turn out too large take fewer passes.
 	  Music gains about 5% in CBR at 256 kbit/s
+	* CBR no longer exceeds the decoder's buffer by a few bits in rare frames
 
 3.1.2 (Dec 24, 2026)
 

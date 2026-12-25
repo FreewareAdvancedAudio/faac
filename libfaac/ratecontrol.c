@@ -75,8 +75,9 @@ void RateControlReset(RateControl *rc, unsigned int numChannels,
         rc->resDen = (unsigned int)sampleRate;
         rc->resStep = (unsigned int)((uint64_t)numChannels * bitRate * FRAME_LEN - (uint64_t)rc->frameBudget * sampleRate);
         /* The carried bit makes the largest credit frameBudget + 1, which the
-           buffer must still hold. */
-        rc->resCap = (int)numChannels * AAC_MAX_BITS_PER_CH - rc->resMean - (rc->resStep ? 1 : 0);
+           buffer must still hold, and the fraction still to be carried is up to
+           one bit more. */
+        rc->resCap = (int)numChannels * AAC_MAX_BITS_PER_CH - rc->resMean - (rc->resStep ? 2 : 0);
         if (rc->resCap < 0)
             rc->resCap = 0;
         rc->resFill = (int)(rc->resCap * RC_RESERVOIR_START);
