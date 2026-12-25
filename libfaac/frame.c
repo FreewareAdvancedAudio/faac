@@ -889,13 +889,22 @@ int faacEncEncode(faacEncHandle hpEncoder,
     /* Psychoacoustics */
     PsyCalculate(hEncoder->psyInfo, hEncoder->isLfeChannel, numChannels);
 
-    BlockSwitch(coderInfo, hEncoder->psyInfo, numChannels);
+    /* An attack in one element does not concern the others. */
+    for (int e = 0; e < hEncoder->numElements; e++)
+    {
+        int first = hEncoder->elements[e].channels[0];
+        BlockSwitch(&coderInfo[first], &hEncoder->psyInfo[first], hEncoder->elements[e].type == ID_CPE ? 2 : 1);
+    }
 
 #ifdef FAAC_STATS
     g_faacStats.totalFrames++;
-    if (coderInfo[0].block_type == ONLY_SHORT_WINDOW || coderInfo[0].block_type == LONG_SHORT_WINDOW)
+    for (channel = 0; channel < numChannels; channel++)
     {
-        g_faacStats.transientFrames++;
+        if (coderInfo[channel].block_type == ONLY_SHORT_WINDOW || coderInfo[channel].block_type == LONG_SHORT_WINDOW)
+        {
+            g_faacStats.transientFrames++;
+            break;
+        }
     }
 #endif
 

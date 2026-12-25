@@ -25,7 +25,8 @@
  *  - a CBR stream's running total never strays from the nominal rate by more than the decoder
  *    buffer holds, even on noise that quality alone cannot bring down to the target;
  *  - window_sequence only moves along legal transitions (long -> start -> short -> stop),
- *    and a full-scale click in a tonal background does switch to short blocks. */
+ *    and a full-scale click in a tonal background does switch to short blocks;
+ *  - clicks in the front pair leave the center channel on long blocks. */
 #include <stdio.h>
 #include "faac.h"
 #include "test_faac_pcm.h"
@@ -74,7 +75,7 @@ static stream encode(uint32_t channels, enum faac_rate_control rc, uint32_t bit_
     return s;
 }
 
-/* Walks the frames; fills window_sequence of each (mono SCE) when seq is non-NULL. */
+/* Walks the frames; fills window_sequence of each (first element, an SCE) when seq is non-NULL. */
 static unsigned walk(const stream *s, uint32_t channels, int *seq, unsigned max_frames)
 {
     size_t pos = 0;
@@ -161,6 +162,23 @@ static void test_window_transitions(void)
         prev = seq[i];
     }
     FT_CHECK(shorts > 0);
+    free(s.data);
+    free(pcm);
+}
+
+/* The default input order has the center first. */
+static void test_steady_center_stays_long(void)
+{
+    enum { FRAMES = RATE * 3, CHANNELS = 3 };
+    int16_t *pcm = pcm_make(RATE, CHANNELS, FRAMES);
+    for (uint32_t i = 0; i < FRAMES; i++)
+        pcm[(size_t)i * CHANNELS] = (int16_t)(3000.0 * sin(2 * M_PI * 440.0 * i / RATE));
+    stream s = encode(CHANNELS, FAAC_RC_ABR, 64000, 0, 0, pcm, FRAMES);
+    int seq[256];
+    unsigned n = walk(&s, CHANNELS, seq, 256);
+    FT_REQUIRE(n > 8);
+    /* The tone's own start and end may switch. */
+    for (unsigned i = 4; i < n - 4; i++) FT_CHECK(seq[i] == LONG);
     free(s.data);
     free(pcm);
 }
@@ -294,6 +312,7 @@ int main(void)
     test_channel_limit(lib.max_channels);
     test_ceiling(lib.max_channels);
     test_window_transitions();
+    if (lib.max_channels >= 3) test_steady_center_stays_long();
     test_cbr_budget_fraction();
     if (lib.max_channels >= 2) test_cbr_stays_in_buffer();
     if (lib.max_channels >= 2) test_peak_cap_holds();
