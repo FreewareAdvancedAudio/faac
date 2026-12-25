@@ -1,4 +1,4 @@
-Unreleased
+3.1.2 (Dec 24, 2026)
 
 	[ Akhil Mittra ]
 	* libfaad no longer overflows the stack and the heap on a crafted file
