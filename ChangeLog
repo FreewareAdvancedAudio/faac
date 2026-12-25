@@ -11,6 +11,9 @@ Unreleased
 	  183
 	* Surround sounds better at the same bitrate. An attack in one group of
 	  channels no longer makes libfaac code the others in short blocks
+	* CBR and a peak bitrate encode speech with a quarter to 40% fewer
+	  instructions, as frames that turn out too large take fewer passes.
+	  Music gains about 5% in CBR at 256 kbit/s
 
 3.1.2 (Dec 24, 2026)
 

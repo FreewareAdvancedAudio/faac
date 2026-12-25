@@ -1048,10 +1048,11 @@ static int encodeFrame(faacEncStruct *hEncoder, int flushing, unsigned char *out
             /* Aim at the budget rather than stepping down by a fixed factor: rate
              * control can park quality anywhere up to MAXQUAL (5000), and a fixed
              * halving needs far more passes to cross that to MINQUAL than any
-             * sane retry budget. Frame bits grow sub-linearly with quality, so
-             * scaling by the bit ratio undershoots the budget and converges in a
-             * pass or two. */
+             * sane retry budget. Frame bits grow about with the square root of
+             * quality, hence the square; the 3% are cheaper than the whole pass
+             * a miss costs. */
             float scale = (float)peakBits / (float)payloadBits;
+            scale *= 0.97f * scale;
             if (scale > PEAK_BACKOFF_CEILING) scale = PEAK_BACKOFF_CEILING;
             if (scale < PEAK_BACKOFF_FLOOR)   scale = PEAK_BACKOFF_FLOOR;
             hEncoder->aacquantCfg.quality *= scale;
