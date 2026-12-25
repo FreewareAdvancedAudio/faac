@@ -99,9 +99,9 @@ void FilterBankTablesInit(void)
 
 int FilterBankInit(faacEncStruct* hEncoder)
 {
-    unsigned int channel;
+    unsigned int channel, coded = CoreChannels(hEncoder->config.aacObjectType, hEncoder->numChannels);
 
-    for (channel = 0; channel < hEncoder->numChannels; channel++) {
+    for (channel = 0; channel < coded; channel++) {
         hEncoder->freqBuff[channel] = (float*)AllocMemory(2*FRAME_LEN*sizeof(float));
         if (!hEncoder->freqBuff[channel]) return 0;
     }

@@ -7,7 +7,7 @@ Unreleased
 	  converted, which saves up to about half a megabyte of memory on Linux
 	* libfaac needs less memory to encode HE-AAC. A stereo encoder at 48 kHz
 	  takes 120 instead of 141 KiB. With encoder-ps, HE-AAC v1 takes 120
-	  and HE-AAC v2 130 KiB, where both took 183
+	  and HE-AAC v2 114 KiB, where both took 183
 	* Surround sounds better at the same bitrate. An attack in one group of
 	  channels no longer makes libfaac code the others in short blocks
 

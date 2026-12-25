@@ -492,9 +492,22 @@ static void ps_carrier_apart(const PsCarrier *state, float *const inputs[2], flo
     ps_carrier_spectrum(lf, rf, work, false);
 }
 
+/* Window the last hop and the new one of a channel, then move both on by a hop. */
+static void ps_carrier_input(float * restrict out, float * restrict input, float * restrict history,
+                             const float * restrict window)
+{
+    for (int i = 0; i < 256; i++) {
+        float sample = input[i];
+        out[i] = history[i] * window[i];
+        out[i + 256] = sample * window[i + 256];
+        input[i] = history[i];
+        history[i] = sample;
+    }
+}
+
 void PsSpectralDownmix(PsCarrier *state, float *left, float *right, float *carrier, int n)
 {
-    float work[1024], lf[1024];
+    float *work = state->work, *lf = state->spectrum;
     if (!state->initialized) {
         for (int i = 0; i < 512; i++)
             state->window[i] = 0.5f - 0.5f * cosf(2.0f * 3.14159265358979323846f * i / 512);
@@ -508,16 +521,8 @@ void PsSpectralDownmix(PsCarrier *state, float *left, float *right, float *carri
         float *inputs[2] = {left + offset, right + offset};
         /* Pack two real channels into one complex transform. Conjugate
          * symmetry separates their spectra without a second forward FFT. */
-        for (int ch = 0; ch < 2; ch++) {
-            float *dst = work + ch * 512;
-            for (int i = 0; i < 256; i++) {
-                dst[i] = state->history[ch][i] * state->window[i];
-                dst[i + 256] = inputs[ch][i] * state->window[i + 256];
-                float sample = inputs[ch][i];
-                inputs[ch][i] = state->history[ch][i];
-                state->history[ch][i] = sample;
-            }
-        }
+        for (int ch = 0; ch < 2; ch++)
+            ps_carrier_input(work + ch * 512, inputs[ch], state->history[ch], state->window);
         fft(work, lf, FFT_LOGM_LONG);
         if (!ps_carrier_spectrum(lf, lf, work, true))
             ps_carrier_apart(state, inputs, lf, work);
