@@ -104,6 +104,10 @@ static int test_options(void)
     CHECK(opts.quant_quality == UINT16_MAX && opts.bit_rate == 0);
     parse_quality_or_bitrate("96", true, &opts);
     CHECK(opts.bit_rate == 96000 && opts.quant_quality == 0);
+    parse_quality_or_bitrate("3000000", true, &opts);
+    CHECK(opts.bit_rate == 3000000000u && opts.quant_quality == 0);
+    parse_quality_or_bitrate("999999999", true, &opts);
+    CHECK(opts.bit_rate == (UINT32_MAX / 1000) * 1000u && opts.quant_quality == 0);
     parse_quality_or_bitrate("n/a", true, &opts);
     CHECK(opts.bit_rate == DEFAULT_ABR_KBPS * 1000 && opts.quant_quality == 0);
 

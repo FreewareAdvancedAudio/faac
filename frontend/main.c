@@ -775,9 +775,15 @@ int main(int argc, char *argv[])
         case CBR_FLAG:
             opts.cbr = true;
             break;
-        case CAP_RATE_FLAG:
-            opts.max_bit_rate = atoi(optarg) * 1000;
+        case CAP_RATE_FLAG: {
+            unsigned long long kbps;
+            if (!cli_parse_uint(optarg, UINT32_MAX / 1000, &kbps)) {
+                fprintf(stderr, "Invalid --cap-rate '%s' (expected kbps)\n", optarg);
+                return 1;
+            }
+            opts.max_bit_rate = (uint32_t)kbps * 1000u;
             break;
+        }
         case 'v': {
             uint8_t value;
             if (!cli_parse_verbosity(optarg, &value)) {
