@@ -217,6 +217,21 @@ static void frame_too_many_channels(bitwriter *w)
     put_pair(w, 0);
 }
 
+/* A pair placed in order over slots 5 and 6, then the slots still free: ten
+ * channels for eight buffers. */
+static void frame_pair_on_taken_slot(bitwriter *w)
+{
+    put_pce_by_tag(w);
+    put_pair(w, 1);
+    put_pair(w, 2);
+    put_mono(w, ID_SUB, 0);
+    put_pce_in_order(w);
+    put_pair(w, 3);
+    put_pce_by_tag(w);
+    put_mono(w, ID_MONO, 0);
+    put_pair(w, 0);
+}
+
 /* Ten elements, for a list of coupling targets that holds eight. */
 static void frame_too_many_elements(bitwriter *w)
 {
@@ -282,6 +297,7 @@ int main(void)
     check_channel_config(12, 8, 0x63f); /* 7.1 side/back */
     check_frame("valid 7.1", frame_valid, 0);
     check_frame("too many channels", frame_too_many_channels, 1);
+    check_frame("pair on a taken slot", frame_pair_on_taken_slot, 1);
     check_frame("too many elements", frame_too_many_elements, 1);
     return ft_done();
 }
