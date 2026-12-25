@@ -156,6 +156,38 @@ static bool check_pcm_extra_fmt_bytes(const char *path)
     return ok;
 }
 
+/* A float tag at a non-32-bit width (and widths that are not a whole
+   number of bytes) must be rejected at open, not accepted and then read
+   as a clean empty file. */
+static bool check_unsupported_widths(const char *path)
+{
+    const struct { uint16_t tag; uint16_t bits; bool ok; } cases[] = {
+        { 3, 16, false }, { 3, 24, false }, { 1, 20, false },
+        { 1, 33, false }, { 1, 2056, false }, { 1, 2080, false },
+        { 1, 8, true }, { 1, 16, true }, { 1, 24, true }, { 1, 32, true },
+        { 3, 32, true }
+    };
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        FILE *f = cli_fopen(path, "wb+");
+        if (!f) return false;
+        bool ok = write_tag(f, "RIFF") && write_u32(f, 0) && write_tag(f, "WAVE") &&
+                  write_tag(f, "fmt ") && write_u32(f, 16) &&
+                  write_u16(f, cases[i].tag) && write_u16(f, 1) &&
+                  write_u32(f, 48000) && write_u32(f, 192000) &&
+                  write_u16(f, 4) && write_u16(f, cases[i].bits) &&
+                  write_tag(f, "data") && write_u32(f, 4) && write_u32(f, 0);
+        if (fclose(f) != 0) ok = false;
+        if (!ok) return false;
+        pcmfile_t *in = wav_open_read(path, false);
+        if (cases[i].ok != (in != NULL)) {
+            if (in) wav_close(in);
+            return false;
+        }
+        if (in) wav_close(in);
+    }
+    return true;
+}
+
 int main(int argc, char **argv)
 {
     if (argc != 2) return 1;
@@ -163,6 +195,8 @@ int main(int argc, char **argv)
     if (!ok) fprintf(stderr, "float endian check failed\n");
     if (ok && !(ok = check_pcm_extra_fmt_bytes(argv[1])))
         fprintf(stderr, "PCM extra fmt bytes check failed\n");
+    if (ok && !(ok = check_unsupported_widths(argv[1])))
+        fprintf(stderr, "unsupported width check failed\n");
     if (ok) ok = check_fixture(argv[1], 4, 0);
 #ifndef _WIN32
     if (ok && !sparse_files_supported(argv[1])) {

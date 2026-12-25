@@ -337,13 +337,14 @@ pcmfile_t *wav_open_read_ex(const char *name, bool rawinput, wav_open_error_t *e
   {
     sndf->bigendian = false;
     sndf->channels = le16toh(wave.Format.nChannels);
-    sndf->samplebytes = (uint8_t)(le16toh(wave.Format.wBitsPerSample) / 8);
+    uint16_t bits = le16toh(wave.Format.wBitsPerSample);
+    sndf->samplebytes = (uint8_t)(bits / 8);
     sndf->samplerate = le32toh(wave.Format.nSamplesPerSec);
 
-    /* channel/sample-width bounds guard against a corrupt header (e.g. a
-       bogus huge channel count) driving an oversized allocation downstream */
+    /* Bound the header before it sizes an allocation. wav_read_float32()
+       reads float only as 32-bit. */
     if (sndf->channels < 1 || sndf->channels > 64 ||
-        sndf->samplebytes < 1 || sndf->samplebytes > 4)
+        bits < 8 || bits > 32 || bits % 8 != 0 || (sndf->isfloat && bits != 32))
     {
       if (wave_f != stdin) fclose(wave_f);
       free(sndf);
