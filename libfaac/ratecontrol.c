@@ -37,6 +37,14 @@
  * tighter leaves the arm biased toward the side it still remembers. */
 #define RC_BALANCE_FRAMES      4
 
+/* The bits a pause saves are spent over about this many frames. The cap, in
+ * frames of budget, limits the burst after a long silence. */
+#define RC_PAUSE_AMORT         20
+#define RC_PAUSE_FRAMES        64
+/* Shorter gaps are no pause: the attack after a gap between beats, or after the
+ * empty first frame of HE-AAC, needs the raised quality. */
+#define RC_PAUSE_MIN           2
+
 /* Time constant of the SBR payload average, as a right shift: 1/16 per frame,
    so ~16 frames (0.37 s at 48 kHz). Long enough to average out the payload's
    frame-to-frame swing, short enough to follow a real change in content. */
@@ -86,6 +94,8 @@ void RateControlReset(RateControl *rc, unsigned int numChannels,
     rc->stuffedBits = 0;
     rc->sbrBits = 0;
     rc->prevWant = 0;
+    rc->idle = 0;
+    rc->pauseBits = 0;
 }
 
 int RateControlReservoirAfter(const RateControl *rc, int payloadBits)
@@ -182,6 +192,21 @@ float RateControlUpdate(RateControl *rc, int payloadBits,
     if (reservoir && rc->stuffedBits > 0 && rc->resFill > rc->resCap / 2)
         coreTarget += (rc->resFill - rc->resCap / 2) / RC_BALANCE_AMORT;
     int coreBits = totalBits - sbrBits;
+    /* No quality fills a pause, so its bits are not charged to the balance but
+       saved for the frames after it. CBR has the reservoir for that. */
+    if (!reservoir)
+    {
+        if (rc->idle > RC_PAUSE_MIN && coreBits < coreTarget)
+        {
+            rc->pauseBits += coreTarget - coreBits;
+            if (rc->pauseBits > RC_PAUSE_FRAMES * desbits)
+                rc->pauseBits = RC_PAUSE_FRAMES * desbits;
+            return quality;
+        }
+        int spend = rc->pauseBits / RC_PAUSE_AMORT;
+        rc->pauseBits -= spend;
+        coreTarget += spend;
+    }
     int lend;
     int bound = RC_BALANCE_FRAMES * desbits;
     int diff = coreTarget - coreBits;

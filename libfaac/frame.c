@@ -640,6 +640,18 @@ static void doHEAACFrame(faacEncStruct *hEncoder, unsigned int realPerCh,
  * the same transient reads as a smaller jump with fewer, longer sub-blocks. */
 #define TNS_ATTACK_MIN 0.5f
 
+/* Whether every band is zero, noise or intensity: a pause. */
+static int CodesNoSpectrum(const CoderInfo *coderInfo, unsigned int numChannels)
+{
+    for (unsigned int channel = 0; channel < numChannels; channel++)
+        for (int band = 0; band < coderInfo[channel].bandcnt; band++) {
+            int book = coderInfo[channel].book[band];
+            if (book > HCB_ZERO && book <= HCB_ESC)
+                return 0;
+        }
+    return 1;
+}
+
 /* Quantize, code and write one frame at the current quality; the write doubles
  * as the size probe. */
 static int EncodePass(faacEncStruct *hEncoder, CoderInfo *coderInfo, unsigned int numChannels,
@@ -1099,9 +1111,14 @@ static int encodeFrame(faacEncStruct *hEncoder, int flushing, unsigned char *out
 #endif
 
     /* Adjust quality to get correct average bitrate */
-    if (hEncoder->config.bitRate)
+    if (hEncoder->config.bitRate) {
+        if (CodesNoSpectrum(coderInfo, numChannels))
+            hEncoder->rc.idle++;
+        else
+            hEncoder->rc.idle = 0;
         hEncoder->aacquantCfg.quality = RateControlUpdate(&hEncoder->rc, payloadBits,
                                                           hEncoder->aacquantCfg.quality, maxqual);
+    }
 
     return frameBytes;
 }
