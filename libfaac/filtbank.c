@@ -97,13 +97,25 @@ void FilterBankTablesInit(void)
     }
 }
 
+/* SBR analysis looks back beyond the frame of input. */
+static unsigned int inputHistory(const faacEncStruct *hEncoder)
+{
+    if (!IsSBR(hEncoder->config.aacObjectType))
+        return 0;
+    return SBR_QMF_HIST_LEN + (IsPS(hEncoder->config.aacObjectType) ? PS_CARRIER_DELAY : 0);
+}
+
 int FilterBankInit(faacEncStruct* hEncoder)
 {
-    unsigned int channel, coded = CoreChannels(hEncoder->config.aacObjectType, hEncoder->numChannels);
+    unsigned int channel, history = inputHistory(hEncoder);
 
-    for (channel = 0; channel < coded; channel++) {
-        hEncoder->freqBuff[channel] = (float*)AllocMemory(2*FRAME_LEN*sizeof(float));
-        if (!hEncoder->freqBuff[channel]) return 0;
+    /* Each holds a frame of input, at most 2*FRAME_LEN, then the windowed block
+     * that becomes its spectrum. */
+    for (channel = 0; channel < hEncoder->numChannels; channel++) {
+        float *block = (float *)AllocMemory((history + 2 * FRAME_LEN) * sizeof(float));
+        if (!block) return 0;
+        memset(block, 0, history * sizeof(float));
+        hEncoder->freqBuff[channel] = block + history;
     }
 
     hEncoder->gpsyInfo.sharedWorkBuffLong = (float*)AllocMemory(2*BLOCK_LEN_LONG*sizeof(float));
@@ -115,7 +127,7 @@ void FilterBankEnd(faacEncStruct* hEncoder)
     unsigned int channel;
 
     for (channel = 0; channel < hEncoder->numChannels; channel++) {
-        if (hEncoder->freqBuff[channel]) FreeMemory(hEncoder->freqBuff[channel]);
+        if (hEncoder->freqBuff[channel]) FreeMemory(hEncoder->freqBuff[channel] - inputHistory(hEncoder));
     }
 
     if (hEncoder->gpsyInfo.sharedWorkBuffLong) FreeMemory(hEncoder->gpsyInfo.sharedWorkBuffLong);

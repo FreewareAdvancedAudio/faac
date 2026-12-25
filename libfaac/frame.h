@@ -90,13 +90,7 @@ typedef struct faacEncStruct {
 
     /* FFT Tables */
 
-    /* Input FIFO: decouples the caller's per-call chunk size from the encoder
-     * frame size. faacEncEncode appends whatever it is handed (any count) and
-     * emits one frame once a full frame (mult*FRAME_LEN samples/ch, mult = 2 for
-     * HE-AAC, 1 for LC) has accumulated. Stores format-converted float. */
-    float    *inputFifo[MAX_CHANNELS];
-    unsigned int  inputFifoFill;     /* samples per channel currently buffered */
-    unsigned int  inputFifoCap;      /* per-channel capacity in samples */
+    unsigned int  inputFifoFill;     /* input samples per channel in freqBuff */
 
     /* Built once after configuration at open. Inline storage keeps the ASC
      * pointer stable until close without a separate allocation. */

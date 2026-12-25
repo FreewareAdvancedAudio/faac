@@ -411,7 +411,8 @@ FAACAPI faac_status faac_encoder_asc(const faac_encoder *encoder,
  * library buffers internally and emits at most one frame per call, writing up
  * to out_cap bytes to `out` and the byte count to *bytes_written (which may be
  * 0 while priming, accumulating, or flushing). Pass in_samples == 0 to flush at
- * end of stream; keep calling until *bytes_written is 0.
+ * end of stream; keep calling until *bytes_written is 0. `in` and `out` must
+ * not overlap.
  */
 FAACAPI faac_status faac_encoder_encode(faac_encoder *encoder,
                                         const void *in, uint32_t in_samples,
