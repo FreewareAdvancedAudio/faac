@@ -163,7 +163,9 @@ static bool check_unsupported_widths(const char *path)
 {
     const struct { uint16_t tag; uint16_t bits; bool ok; } cases[] = {
         { 3, 16, false }, { 3, 24, false }, { 1, 20, false },
-        { 1, 33, false }, { 3, 32, true },  { 1, 24, true }
+        { 1, 33, false }, { 1, 2056, false }, { 1, 2080, false },
+        { 1, 8, true }, { 1, 16, true }, { 1, 24, true }, { 1, 32, true },
+        { 3, 32, true }
     };
     for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
         FILE *f = cli_fopen(path, "wb+");
