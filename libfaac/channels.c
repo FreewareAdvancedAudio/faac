@@ -356,11 +356,11 @@ static int BuildFrame(struct faacEncStruct *hEncoder, CoderInfo *coder, AACEleme
     hEncoder->rc.stuffedBits = 0;
     if (hEncoder->rc.resMinBits > 0) {
         int hdr = (hEncoder->config.outputFormat == 1) ? ADTS_HEADER_SIZE * 8 : 0;
-        int need = hEncoder->rc.resMinBits - (bits - hdr + f + LEN_SE_ID);
+        int need = hEncoder->rc.resMinBits - (bits - hdr + LEN_SE_ID);
         if (need > 0) {
-            /* Fill is byte-granular and rounds down; never land under the floor. */
-            need += 7;
-            f += need;
+            /* A fill element takes 7 bits and whole bytes, so up to 6 bits stay
+             * unwritten; never land under the floor. */
+            f = need + 6;
             hEncoder->rc.stuffedBits = need;
         }
     }
