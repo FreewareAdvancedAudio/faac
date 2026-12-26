@@ -442,8 +442,6 @@ static void sbr_reset_synthesis(SBRChannel *ch)
     memset(ch->bw_array, 0, sizeof(ch->bw_array));
     memset(ch->invf_mode_prev, 0, sizeof(ch->invf_mode_prev));
     memset(ch->s_index_prev, 0, sizeof(ch->s_index_prev));
-    memset(ch->g_hist, 0, sizeof(ch->g_hist));
-    memset(ch->q_hist, 0, sizeof(ch->q_hist));
     ch->l_A_prev = -1;
     ch->L_E_prev = 0;
     ch->t_E_end_prev = 0;
@@ -1103,70 +1101,61 @@ static void sbr_hf_adjust(const SBRElement *el, SBRChannel *ch, SBRScratch *sc,
             }
         }
 
-        /* smoothing over the four previous envelopes (§4.6.18.7.6) */
-        /* the history is a ring of four; hist_pos is the oldest entry */
-        if (prime_hist) {
-            for (int h = 0; h < 4; h++) {
-                memcpy(ch->g_hist[h], gain, sizeof(float) * (size_t)M);
-                memcpy(ch->q_hist[h], q_m, sizeof(float) * (size_t)M);
-            }
-            prime_hist = false;
-        }
-        float g_filt[SBR_MAX_BANDS], q_filt[SBR_MAX_BANDS];
-        bool smooth = (el->smoothing_mode == 0) && !transient;
-        if (smooth) {
-            for (int m = 0; m < M; m++) {
-                g_filt[m] = gain[m] * sbr_h_smooth[0];
-                q_filt[m] = q_m[m] * sbr_h_smooth[0];
-            }
-            for (int h = 0; h < 4; h++) {
-                /* h + 1 envelopes back */
-                const float *gh = ch->g_hist[(ch->hist_pos + 3 - h) & 3];
-                const float *qh = ch->q_hist[(ch->hist_pos + 3 - h) & 3];
-                for (int m = 0; m < M; m++) {
-                    g_filt[m] += gh[m] * sbr_h_smooth[h + 1];
-                    q_filt[m] += qh[m] * sbr_h_smooth[h + 1];
-                }
-            }
-        } else {
-            memcpy(g_filt, gain, sizeof(float) * (size_t)M);
-            if (transient) memset(q_filt, 0, sizeof(float) * (size_t)M);
-            else memcpy(q_filt, q_m, sizeof(float) * (size_t)M);
-        }
+        /* smoothing over this slot and the four before it (§4.6.18.7.6) */
+        if (prime_hist) memset(ch->hist_slot, ch->hist_pos, sizeof(ch->hist_slot));
+        prime_hist = false;
         memcpy(ch->g_hist[ch->hist_pos], gain, sizeof(float) * (size_t)M);
         memcpy(ch->q_hist[ch->hist_pos], q_m, sizeof(float) * (size_t)M);
-        ch->hist_pos = (uint8_t)((ch->hist_pos + 1) & 3);
+        int nslots = slot1 - slot0;
+        int settle = el->smoothing_mode == 0 && !transient ? 4 : 0;
 
         /* Y = G X + Q noise, plus the sinusoids. The noise index runs on by
          * one per slot and by M across the bands of a slot, and a band with
-         * a sinusoid takes no noise: its Q is zeroed so one uniform pass
+         * a sinusoid takes no noise: its Q is zero so one uniform pass
          * covers every band, then the few sinusoid bands get their tone. */
-        for (int m = 0; m < M; m++) if (s_m[m] != 0.0f) q_filt[m] = 0.0f;
         int noise0 = (ch->index_noise + 1) & 511;
-        int phase0 = ch->index_sine;
-        int nslots = slot1 - slot0;
-        for (int m = 0; m < M; m++) {
-            float (*yb)[2] = sc->y[kx + m] + slot0;
-            float g = g_filt[m], q = q_filt[m];
-            int idx = (noise0 + m) & 511;
-            for (int n = 0; n < nslots; n++) {
-                yb[n][0] = yb[n][0] * g + q * sbr_noise_table[idx][0];
-                yb[n][1] = yb[n][1] * g + q * sbr_noise_table[idx][1];
-                idx = (idx + M) & 511;
+        for (int n = 0, end; n < nslots; n = end) {
+            const float *g_slot = gain, *q_slot = q_m;
+            float g_smooth[SBR_MAX_BANDS], q_smooth[SBR_MAX_BANDS];
+            end = nslots;
+            if (n < settle) {
+                float w[3] = { 0.0f, 0.0f, 0.0f };
+                for (int b = 0; b < 5; b++)
+                    w[b > n ? ch->hist_slot[b - n - 1] : ch->hist_pos] += sbr_h_smooth[b];
+                for (int m = 0; m < M; m++) {
+                    g_smooth[m] = w[0] * ch->g_hist[0][m] + w[1] * ch->g_hist[1][m] + w[2] * ch->g_hist[2][m];
+                    q_smooth[m] = w[0] * ch->q_hist[0][m] + w[1] * ch->q_hist[1][m] + w[2] * ch->q_hist[2][m];
+                }
+                g_slot = g_smooth;
+                q_slot = q_smooth;
+                end = n + 1;
             }
-            if (s_m[m] != 0.0f) {
+            for (int m = 0; m < M; m++) {
+                float (*yb)[2] = sc->y[kx + m] + slot0;
+                float g = g_slot[m], q = q_slot[m];
+                if (transient || s_m[m] != 0.0f) q = 0.0f;
+                int idx = (noise0 + m + n * M) & 511;
+                for (int i = n; i < end; i++) {
+                    yb[i][0] = yb[i][0] * g + q * sbr_noise_table[idx][0];
+                    yb[i][1] = yb[i][1] * g + q * sbr_noise_table[idx][1];
+                    idx = (idx + M) & 511;
+                }
+                if (s_m[m] == 0.0f) continue;
                 /* exp(j pi/2 idx), the imaginary part alternating in sign
                  * from band to band */
                 static const float ph_c[4] = { 1.0f, 0.0f, -1.0f, 0.0f };
                 static const float ph_s[4] = { 0.0f, 1.0f, 0.0f, -1.0f };
                 float sr = s_m[m], si = ((kx + m) & 1) ? -s_m[m] : s_m[m];
-                for (int n = 0; n < nslots; n++) {
-                    int ph = (phase0 + n) & 3;
-                    yb[n][0] += sr * ph_c[ph];
-                    yb[n][1] += si * ph_s[ph];
+                for (int i = n; i < end; i++) {
+                    int ph = (ch->index_sine + i) & 3;
+                    yb[i][0] += sr * ph_c[ph];
+                    yb[i][1] += si * ph_s[ph];
                 }
             }
         }
+        for (int b = 3; b >= 0; b--)
+            ch->hist_slot[b] = b < nslots ? ch->hist_pos : ch->hist_slot[b - nslots];
+        ch->hist_pos = (uint8_t)((ch->hist_pos + 1) % 3);
         ch->index_noise = (uint16_t)((ch->index_noise + nslots * M) & 511);
         ch->index_sine = (uint8_t)((ch->index_sine + nslots) & 3);
         if (l == ch->L_E - 1) memcpy(ch->s_index_prev, s_index, (size_t)M);

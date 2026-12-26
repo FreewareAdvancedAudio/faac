@@ -352,9 +352,12 @@ typedef struct {
     /* Synthesis history is committed only after a complete fill. */
     float   bw_array[SBR_MAX_NQ];
     float   unit_energy; /* the spec's unit energy, scaled with the envelope when DRC is applied */
-    float   g_hist[4][SBR_MAX_BANDS]; /* gains of the four previous envelopes, a ring */
-    float   q_hist[4][SBR_MAX_BANDS];
-    uint8_t hist_pos;                 /* oldest entry of the ring */
+    /* Gains of this envelope and the two before, a ring. An envelope has at
+     * least two slots, so these cover the four slots smoothing looks back. */
+    float   g_hist[3][SBR_MAX_BANDS];
+    float   q_hist[3][SBR_MAX_BANDS];
+    uint8_t hist_pos;                 /* this envelope's entry */
+    uint8_t hist_slot[4];             /* entries of the four slots before, newest first */
     uint8_t s_index_prev[SBR_MAX_BANDS];
     int8_t  l_A_prev;
     uint8_t L_E_prev;
