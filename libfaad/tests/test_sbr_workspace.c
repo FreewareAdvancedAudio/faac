@@ -271,8 +271,36 @@ static void test_sbr_frequency_tables(void)
     assert(!sbr_build_tables(&el, 192001));
 }
 
+/* In a VARFIX grid, pointer 1 moves the noise border but marks no attack. */
+static void test_varfix_attack(void)
+{
+    static const int8_t attack[] = { -1, -1, 1, 2 };
+    static const uint8_t noise_border[] = { 4, 8, 4, 8 };
+    for (unsigned pointer = 0; pointer < 4; pointer++) {
+        uint8_t payload[4] = {0};
+        unsigned pos = 0;
+        put_bits(payload, &pos, 2, 2); /* VARFIX */
+        put_bits(payload, &pos, 0, 2); /* start */
+        put_bits(payload, &pos, 2, 2); /* three envelopes */
+        put_bits(payload, &pos, 1, 2); /* four slots */
+        put_bits(payload, &pos, 1, 2); /* four slots */
+        put_bits(payload, &pos, pointer, 2);
+        put_bits(payload, &pos, 0, 3); /* freq_res */
+        BitReader bs;
+        bits_init(&bs, payload, sizeof(payload));
+        SBRChannel *ch = calloc(1, sizeof(*ch));
+        assert(ch);
+        assert(sbr_read_grid(&bs, ch, 16));
+        assert(bits_get_consumed(&bs) == pos);
+        assert(ch->l_A == attack[pointer]);
+        assert(ch->t_Q[1] == noise_border[pointer]);
+        free(ch);
+    }
+}
+
 int main(void)
 {
+    test_varfix_attack();
     test_sbr_frequency_tables();
     test_truncated_history();
     test_valid_header_reset_then_invalid_grid();

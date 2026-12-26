@@ -561,7 +561,7 @@ static bool sbr_read_grid(BitReader *bs, SBRChannel *ch, int num_time_slots)
     int p = ch->bs_pointer, mid;
     switch (ch->frame_class) {
     case 0:  ch->l_A = -1; mid = L_E / 2; break;
-    case 2:  ch->l_A = (int8_t)(p ? p - 1 : -1); mid = (p == 0) ? 1 : (p == 1) ? L_E - 1 : p - 1; break;
+    case 2:  ch->l_A = (int8_t)(p > 1 ? p - 1 : -1); mid = (p == 0) ? 1 : (p == 1) ? L_E - 1 : p - 1; break;
     default: ch->l_A = (int8_t)(p ? L_E + 1 - p : -1); mid = (p > 1) ? L_E + 1 - p : L_E - 1; break;
     }
     if (mid < 0) mid = 0;
