@@ -813,7 +813,8 @@ static int encodeFrame(faacEncStruct *hEncoder, int flushing, unsigned char *out
             }
         }
 
-        /* The input is consumed: from here on freqBuff takes the spectrum. */
+        /* The input is consumed: from here on freqBuff takes the spectrum
+         * and the codewords. */
         hEncoder->inputFifoFill = 0;
 
         if (hEncoder->frameNum > LOOKAHEAD_DEPTH)

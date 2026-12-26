@@ -109,13 +109,14 @@ int FilterBankInit(faacEncStruct* hEncoder)
 {
     unsigned int channel, history = inputHistory(hEncoder);
 
-    /* Each holds a frame of input, at most 2*FRAME_LEN, then the windowed block
-     * that becomes its spectrum. */
+    /* Each holds in turn a frame of input and the windowed block, both at most
+     * 2*FRAME_LEN, then the spectrum with up to DATASIZE codewords behind it. */
     for (channel = 0; channel < hEncoder->numChannels; channel++) {
-        float *block = (float *)AllocMemory((history + 2 * FRAME_LEN) * sizeof(float));
+        float *block = (float *)AllocMemory((history + FRAME_LEN + DATASIZE) * sizeof(float));
         if (!block) return 0;
         memset(block, 0, history * sizeof(float));
         hEncoder->freqBuff[channel] = block + history;
+        hEncoder->coderInfo[channel].s = (uint32_t *)(block + history + FRAME_LEN);
     }
 
     hEncoder->gpsyInfo.sharedWorkBuffLong = (float*)AllocMemory(2*BLOCK_LEN_LONG*sizeof(float));

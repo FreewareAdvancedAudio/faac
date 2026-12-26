@@ -117,11 +117,12 @@ typedef struct CoderInfo {
     const float *msPeer;                  /* the other channel's msEl[] */
     uint8_t *bandFlags;                   /* the element's msInfo.flags[], set on the left */
 
-    /* worst case: one codeword with two escapes per two spectral lines */
+    /* Most codewords in a frame: one with two escapes per two spectral lines */
 #define DATASIZE (3*FRAME_LEN/2)
 
-    /* Escape suffixes need at most 21 bits; the top byte holds the length. */
-    uint32_t s[DATASIZE];
+    /* The codewords, in freqBuff behind the spectrum. Escape suffixes need at
+     * most 21 bits; the top byte holds the length. */
+    uint32_t *s;
     int datacnt;
 } CoderInfo;
 
