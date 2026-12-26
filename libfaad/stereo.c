@@ -17,14 +17,8 @@
 
 /* 0.5^(is_position/4) for is_position in [-IS_POS_RANGE, IS_POS_RANGE]. */
 #define IS_POS_RANGE 128
-static float is_scale_lut[2 * IS_POS_RANGE + 1];
-
-void init_is_tables(void)
-{
-    for (int p = -IS_POS_RANGE; p <= IS_POS_RANGE; p++) {
-        is_scale_lut[p + IS_POS_RANGE] = powf(0.5f, 0.25f * (float)p);
-    }
-}
+#include "tables/faad3_stereo_tables.inc"
+void init_is_tables(void) {}
 
 void apply_ms_stereo(CPEInfo *cpe, float * restrict spec_l, float * restrict spec_r)
 {

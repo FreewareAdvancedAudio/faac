@@ -15,21 +15,12 @@
 
 #include "common_symbols.h"
 
-#include <math.h>
-
 #include "fft.h"
-
-/* Double-precision pi, for one-time twiddle-table generation where the extra
- * precision is free -- this runs once, never in the per-sample hot path. */
-#ifndef M_PI_DOUBLE
-#define M_PI_DOUBLE 3.14159265358979323846
-#endif
 
 /* Radix-4 twiddles laid out in the order the butterflies consume them: stage
  * by stage, six floats per butterfly (W^j, W^2j, W^3j as cos, -sin). One
  * unit-stride stream instead of three gathers keeps the kernel's inner loop
- * inside the register file. Built once per process and read-only afterwards,
- * so every handle shares them. */
+ * inside the register file. Checked-in constants are shared by all handles. */
 
 /* Butterflies per transform: n/4 + n/16 + ... over the radix-4 stages. */
 #ifndef FAAD_DISABLE_DAB
@@ -46,43 +37,8 @@
 #define TW_OFFSET(logm) (6 * ((logm) == FFT_LOGM_SHORT ? 0 : TW_SHORT))
 #endif
 
-static fftfloat twiddles[6 * (TW_5 + TW_SHORT + TW_LONG)];
-
-void fft_init(void)
-{
-#ifndef FAAD_DISABLE_DAB
-    static const unsigned char logms[3] = { FFT_LOGM_5, FFT_LOGM_SHORT, FFT_LOGM_LONG };
-    int num_logms = 3;
-#else
-    static const unsigned char logms[2] = { FFT_LOGM_SHORT, FFT_LOGM_LONG };
-    int num_logms = 2;
-#endif
-    int t;
-
-    for (t = 0; t < num_logms; t++)
-    {
-        int logm = logms[t];
-        int size = 1 << logm;
-        fftfloat *tw = twiddles + TW_OFFSET(logm);
-        int n2, i;
-
-        for (n2 = size >> 2; n2 >= 1; n2 >>= 2)
-        {
-            /* stage twiddle W_N^(j*size/(4*n2)) = exp(-2*pi*i*j/(4*n2)) */
-            for (i = 0; i < n2; i++)
-            {
-                int m;
-                for (m = 1; m <= 3; m++)
-                {
-                    double theta = 2.0 * M_PI_DOUBLE * (double)(m * i) / (double)(4 * n2);
-                    *tw++ = (fftfloat)cos(theta);
-                    *tw++ = (fftfloat)-sin(theta);
-                }
-            }
-        }
-    }
-}
-
+#include "../libfaad/tables/faad3_fft_tables.inc"
+void fft_init(void) {}
 
 /* Radix-4 DIF, self-sorting (Stockham). Stage k holds B = 4^k sub-transforms
  * interleaved, element j of sub-transform c at j*B + c, so a butterfly reads

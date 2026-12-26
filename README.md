@@ -70,6 +70,9 @@ How the tests are organised, and how to run them on other architectures, is in
 | `stats` | false | End-of-stream diagnostics on stderr (instrumentation only) |
 | `test-timeout-multiplier` | 0 | Scale every test time limit; 0 picks 1 on fast little-endian CPUs and 10 on other, emulated or GNU/Hurd targets |
 
+Decoder lookup tables are checked-in constants in every build, including DAB, SBR
+and PS. See [table maintenance, memory and validation notes](libfaad/tables/README.md).
+
 ## Library APIs
 
 Applications can link the component libraries directly. Their public C APIs,

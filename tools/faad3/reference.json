@@ -1,0 +1,17 @@
+{
+  "environment": {
+    "architecture": "x86_64 Linux, IEEE-754 binary32/binary64, round-to-nearest ties-to-even",
+    "compiler": "clang version 23.1.8",
+    "libm": "Ubuntu GLIBC 2.43-2ubuntu2.9",
+    "libm_sha256": "ca64350281f171e402c3347e37ef0a7ee50d5dff058314d46766d4f78ac6370f"
+  },
+  "sha256": {
+    "dequant": "307de08281220e86f49f073cd0167143c738c903e5b30536e828cd75694ab9d3",
+    "huffman": "ab9311bccf3edd57ed1fe6a6599423c945f75c3aaca37845e4ed924a59947020",
+    "stereo": "d3773bced639269760cabf3dd0930347f6471e80ac027ed39f840d312f220496",
+    "imdct": "4b05072e5f57809a3df6a458ff87d55cd5e0cf5f6b91bd22d57399bbfefe54cd",
+    "fft": "0a53c72295028d8723b636c00dcf1f3bfdc2c7201388a2ed64a177ba92f7255c",
+    "sbr": "adc7979995b35e3861a288285ddc15c3cdc13ff822b9a7e821f79001393711ef",
+    "ps": "1c12e04b0a2ce28e3ad9b49ec27c94a4153ba28168a9ac7a2961b8cb016c2d65"
+  }
+}

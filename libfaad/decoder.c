@@ -632,36 +632,8 @@ static faad_status resolve_config(const faad_config *cfg, faad_config *resolved)
         && downmix_mode_is_valid(resolved->downmix_mode) ? FAAD_OK : FAAD_ERR_INVALID_ARGUMENT;
 }
 
-static void faad_init_global_tables_impl(void)
-{
-    extern void init_dequant_tables(void);
-    extern void init_huffman_luts(void);
-    extern void init_windows(void);
-#ifndef FAAD_DISABLE_SBR
-    extern void init_qmf_twiddles(void);
-#endif
-    extern void init_is_tables(void);
-#ifndef FAAD_DISABLE_PS
-    extern void init_ps_tables(void);
-#endif
-
-    init_dequant_tables();
-    init_huffman_luts();
-    init_windows();
-#ifndef FAAD_DISABLE_SBR
-    init_qmf_twiddles();
-#endif
-    init_is_tables();
-#ifndef FAAD_DISABLE_PS
-    init_ps_tables();
-#endif
-}
-
-void faad_init_global_tables(void)
-{
-    static faac_once_t once = FAAC_ONCE_INIT;
-    faac_once_run(&once, faad_init_global_tables_impl);
-}
+/* All process-global decoder lookup tables are checked-in constants. */
+void faad_init_global_tables(void) {}
 
 /* 1 if SBR doubles the output rate. */
 static int output_shift(const faad_decoder *dec, bool sbr)

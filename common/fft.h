@@ -37,7 +37,7 @@ typedef float fftfloat;
 #define fft480 COMMON_fft480
 #endif
 
-/* Builds the process-wide twiddle tables; the caller runs it exactly once. */
+/* Compatibility initializer; twiddle tables are constant, so this is a no-op. */
 void fft_init(void);
 
 /* Complex FFT of x into y, natural order; x is used as scratch. */

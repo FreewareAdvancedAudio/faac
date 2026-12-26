@@ -162,3 +162,9 @@ if get_option('decoder-sbr') and get_option('max-channels') >= 2 and (default_li
         endforeach
     endif
 endif
+
+# Nonzero synthetic frames cover long/start/short/stop, sine/KBD and 1024/960.
+test_faad_windows = executable('test_faad_windows', 'test_faad_windows.c',
+    c_args: faad_c_args + test_static_args,
+    include_directories: ['../../include'], link_with: libfaad)
+test('test_unit_faad_windows', test_faad_windows)
