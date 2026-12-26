@@ -5,9 +5,9 @@ Unreleased
 	  They were wrong when the last SBR patch was too narrow to be used
 	* faac, faad and faam load the system's locale only when a tag has to be
 	  converted, which saves up to about half a megabyte of memory on Linux
-	* libfaac needs less memory. A stereo encoder at 48 kHz takes 74 instead
-	  of 90 KiB for AAC-LC and 88 instead of 141 KiB for HE-AAC. With
-	  encoder-ps, HE-AAC v1 takes 88 and HE-AAC v2 90 KiB, where both took
+	* libfaac needs less memory. A stereo encoder at 48 kHz takes 66 instead
+	  of 90 KiB for AAC-LC and 80 instead of 141 KiB for HE-AAC. With
+	  encoder-ps, HE-AAC v1 takes 80 and HE-AAC v2 82 KiB, where both took
 	  183
 	* Surround sounds better at the same bitrate. An attack in one group of
 	  channels no longer makes libfaac code the others in short blocks

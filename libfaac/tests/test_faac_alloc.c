@@ -120,7 +120,7 @@ static size_t check(enum faac_object_type object, uint32_t channels, uint32_t ra
 int main(void)
 {
     /* With some room for other settings of the compiler and the library. */
-    enum { LC_STEREO_LIMIT = 90000, HE_STEREO_LIMIT = 110000 };
+    enum { LC_STEREO_LIMIT = 80000, HE_STEREO_LIMIT = 100000 };
     assert(check(FAAC_OBJ_LC, 1, 64000));
     assert(check(FAAC_OBJ_LC, 2, 128000) < LC_STEREO_LIMIT);
     assert(check(FAAC_OBJ_HE_AAC_V1, 2, 48000) < HE_STEREO_LIMIT);

@@ -472,12 +472,12 @@ not guarantees:
 
 | Configuration | Heap | Frame samples/channel | 16-bit input per call |
 |---|---|---|---|
-| Mono, AAC-LC | 45 KiB | 1024 | 2 KiB |
-| Stereo, AAC-LC | 75 KiB | 1024 | 4 KiB |
-| 5.1, AAC-LC | 200 KiB | 1024 | 12 KiB |
-| 7.1, AAC-LC | 270 KiB | 1024 | 16 KiB |
-| Mono, HE-AAC | 50 KiB | 2048 | 4 KiB |
-| Stereo, HE-AAC | 90 KiB | 2048 | 8 KiB |
+| Mono, AAC-LC | 40 KiB | 1024 | 2 KiB |
+| Stereo, AAC-LC | 65 KiB | 1024 | 4 KiB |
+| 5.1, AAC-LC | 180 KiB | 1024 | 12 KiB |
+| 7.1, AAC-LC | 240 KiB | 1024 | 16 KiB |
+| Mono, HE-AAC | 45 KiB | 2048 | 4 KiB |
+| Stereo, HE-AAC | 80 KiB | 2048 | 8 KiB |
 
 - Add the output buffer (`info.max_output_bytes`, 8 KiB in all rows) and your input
   buffer.

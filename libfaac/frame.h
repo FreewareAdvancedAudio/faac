@@ -68,7 +68,7 @@ typedef struct faacEncStruct {
     /* sample buffers: FIFO_PAST (MDCT overlap), FIFO_CURR, FIFO_AHEAD1, FIFO_AHEAD2 */
     float *audioFIFO[MAX_CHANNELS][4];
 
-    /* Filterbank buffers */
+    /* Per channel: the input being collected, then the spectrum and the codewords */
     float *freqBuff[MAX_CHANNELS];
 
     /* Element-centric configuration */
@@ -87,8 +87,6 @@ typedef struct faacEncStruct {
     AACQuantCfg aacquantCfg;
 
     StereoConfig stereoCfg;
-
-    /* FFT Tables */
 
     unsigned int  inputFifoFill;     /* input samples per channel in freqBuff */
 
