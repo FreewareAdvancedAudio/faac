@@ -137,9 +137,11 @@ enum faad_object_type {
     FAAD_OBJ_MAX       = 0x7fffffff
 };
 
+#define FAAD_HAS_DRM 1
 enum faad_stream_format {
     FAAD_STREAM_RAW  = 0,            /* raw AAC access units (needs out-of-band ASC) */
     FAAD_STREAM_ADTS = 1,            /* self-framing ADTS                             */
+    FAAD_STREAM_DRM  = 2,            /* one CRC-prefixed DRM AAC frame per call */
     FAAD_STREAM_MAX  = 0x7fffffff
 };
 
@@ -187,7 +189,7 @@ enum faad_drc_effect {
 typedef struct faad_config {
     uint32_t                struct_size;   /* set by faad_config_init() */
 
-    enum faad_stream_format stream_format; /* RAW or ADTS                   */
+    enum faad_stream_format stream_format; /* RAW, DRM or ADTS                   */
     enum faad_output_format output_format; /* PCM sample format             */
     enum faad_downmix_mode  downmix_mode;  /* channel downmixing strategy   */
     uint8_t                 drc_cut;          /* attenuation scale, 0..127 */
@@ -224,7 +226,7 @@ typedef struct faad_stream_info {
     uint32_t                decoder_delay;    /* Additional delay excluded from container priming,
                                                * in samples/channel at sample_rate (0 LC and USAC,
                                                * 962 SBR, 481 downsampled SBR) */
-    uint32_t                frame_samples;    /* 1024, or 2048 with upsampled SBR output; USAC: 768 to 4096 */
+    uint32_t                frame_samples;    /* 960 or 1024, doubled with upsampled SBR; USAC: 768 to 4096 */
     uint32_t                max_output_bytes; /* Lifetime PCM capacity, including implicit SBR/PS */
     uint32_t                channel_mask;     /* WAVE speaker mask; 0 for unknown layout */
     uint32_t                flags;            /* FAAD_STREAM_* */
@@ -263,7 +265,10 @@ FAADAPI faad_status faad_config_init(faad_config *config, uint32_t caller_size);
 /*
  * Allocate decoder state in independent blocks.
  * asc_buf must contain a valid, nonempty AudioSpecificConfig for RAW streams;
- * it is optional for ADTS. Configuration and ASC need not outlive this call.
+ * for DRM pass the two audio parameter bytes of SDC type 9 (AAC, 12 or
+ * 24 kHz core, mono or stereo), excluding the service and stream IDs.
+ * Pass individual audio frames, with the CRC byte first. The caller
+ * splits the superframe and removes any text. For ADTS the ASC is optional. Configuration and ASC need not outlive this call.
  */
 FAADAPI faad_status faad_decoder_open(const faad_config *config,
                                         const uint8_t *asc_buf, uint32_t asc_len,
@@ -301,7 +306,7 @@ FAADAPI faad_status faad_decoder_flush(faad_decoder *decoder);
  * Decode exactly ONE AAC access unit (packet/frame), zero-copy on the incoming
  * payload.
  *
- * in_buf         - a single ADTS frame or RAW access unit
+ * in_buf         - a single ADTS frame, CRC-prefixed DRM frame or RAW access unit
  * in_bytes       - size of in_buf
  * bytes_consumed - returns the number of bitstream bytes parsed
  * out_pcm        - caller-allocated PCM output, formatted per output_format;

@@ -17,6 +17,7 @@
 #include "sfb_tables.h"
 #include "dequant_tables.h"
 #include "huffman_tables.h"
+#include "drm_aac.h"
 #include <math.h>
 
 void init_dequant_tables(void)
@@ -331,4 +332,139 @@ faad_status decode_spectral_data(BitReader *bs, ICSInfo *ics, float *spec)
 
     if (ics->pulse_count) apply_pulses(ics, spec, max_sfb);
     return FAAD_OK;
+}
+
+/* One 960-line spectrum contains at most 480 pairs. Each codeword can
+ * span more than one segment, but never more than 49 bits. */
+typedef struct {
+    uint16_t pos;
+    uint8_t book, scale, have;
+    uint8_t data[8];
+} DrmWord;
+
+static unsigned drm_words(const ICSInfo *ics, DrmWord *words)
+{
+    unsigned count = 0;
+    for (unsigned pass = 0; pass < sizeof(drm_order); ++pass) {
+        for (unsigned b = 0; b < ics->max_sfb; ++b) {
+            unsigned start = ics->sfb_offsets[b];
+            unsigned width = ics->sfb_offsets[b+1] - start;
+            if (!width || width % 4) return 0;
+            for (unsigned line = 0; line < width; line += 4) {
+                unsigned win = 0;
+                for (unsigned g = 0; g < ics->num_window_groups; ++g) {
+                    unsigned n = ics->window_group_length[g];
+                    unsigned cb = ics->sfb_cb[g][b];
+                    if (drm_match(drm_order[pass], cb)) {
+                        unsigned size = cb < 5 ? 4 : 2;
+                        for (unsigned k = line*n; k < (line+4)*n; k += size) {
+                            unsigned pos = (win+k/width)*120 + start + k%width;
+                            if (count >= 480 || pos + size > 960) return 0;
+                            words[count++] = (DrmWord){ .pos = pos, .book = cb,
+                                .scale = (uint8_t)ics->scalefactors[g][b] };
+                        }
+                    }
+                    win += n;
+                }
+            }
+        }
+    }
+    return count;
+}
+
+/* Append bits from the current end of a segment. A short prefix is
+ * retained for the next trial. Lookahead padding is never consumed. */
+static bool drm_unpack(DrmWord *word, DrmSegment *seg, const uint8_t *input,
+                       unsigned base, bool reverse, float *spec)
+{
+    unsigned n = seg->hi - seg->lo;
+    if (n > 49u - word->have) n = 49u - word->have;
+    for (unsigned i = 0; i < n; ++i) {
+        unsigned src = base + (reverse ? seg->hi-1-i : seg->lo+i);
+        unsigned dst = word->have + i;
+        unsigned bit = (input[src/8] >> (7-src%8)) & 1;
+        word->data[dst/8] |= bit << (7-dst%8);
+    }
+    BitReader reader;
+    bits_init(&reader, word->data, sizeof(word->data));
+    int q[4];
+    unsigned cb = word->book;
+    if (cb < 5) decode_quad(&reader, cb, q, q+1, q+2, q+3);
+    else decode_pair(&reader, cb >= 16 ? 11 : cb, q, q+1);
+    unsigned used = bits_get_consumed(&reader);
+    if (reader.overread || used <= word->have) return false;
+    bool complete = used <= word->have + n;
+    if (complete) n = used - word->have;
+    if (reverse) seg->hi -= n;
+    else seg->lo += n;
+    word->have += n;
+    if (!complete) return word->have < drm_max_bits[cb];
+    if (used > drm_max_bits[cb]) return false;
+    for (unsigned i = 0; i < (cb < 5 ? 4u : 2u); ++i)
+        spec[word->pos + i] = pow_4_3_fast(q[i]) * sf_scale_lut[SF_SCALE_BIAS + word->scale];
+    word->book = 0;
+    return true;
+}
+
+faad_status faad_drm_spectrum(BitReader *bs, ICSInfo *ics, float *spec,
+                              unsigned length, unsigned longest, bool *recover)
+{
+    memset(spec, 0, sizeof(float[FRAME_LEN_LONG]));
+    DrmWord words[480];
+    DrmSegment seg[480];
+    unsigned base = bits_get_consumed(bs);
+    if (bs->overread || length > bs->len * 8 - base || longest > 49 ||
+        longest > length || length > 12288) return FAAD_ERR_DECODE_FAILED;
+    unsigned count = drm_words(ics, words);
+    if (!length && !longest && !count) return FAAD_OK;
+    if (!longest || !count) return FAAD_ERR_DECODE_FAILED;
+
+    /* Each primary codeword starts a segment. Append the final partial
+     * segment to the last full one. Subsequent sets alternate direction. */
+    unsigned ns = 0, pos = 0;
+    while (ns < count) {
+        unsigned width = drm_max_bits[words[ns].book];
+        if (width > longest) width = longest;
+        if (pos + width > length) break;
+        seg[ns++] = (DrmSegment){pos, pos+width};
+        pos += width;
+    }
+    if (!ns) return FAAD_ERR_DECODE_FAILED;
+    seg[ns-1].hi = length;
+    for (unsigned first = 0, set = 0; first < count; first += ns, ++set) {
+        unsigned size = count-first < ns ? count-first : ns;
+        unsigned pending = size;
+        for (unsigned trial = 0; pending && trial < (set ? ns : 1); ++trial) {
+            for (unsigned i = 0; i < size; ++i) {
+                DrmSegment *s = &seg[(i+trial)%ns];
+                DrmWord *w = &words[first+i];
+                if (!w->book || s->lo == s->hi) continue;
+                if (!drm_unpack(w, s, bs->buffer, base, set & 1, spec))
+                    return FAAD_ERR_DECODE_FAILED;
+                if (!w->book) --pending;
+            }
+        }
+        if (pending) goto damaged;
+    }
+    for (unsigned i = 0; i < ns; ++i)
+        if (seg[i].lo != seg[i].hi) goto damaged;
+    bits_skip(bs, length);
+    return FAAD_OK;
+
+damaged:
+    /* Some legacy FAAC intensity-stereo streams have inconsistent
+     * reordering in the right channel. Preserve the valid lines and
+     * leave missing ones zero. Never cross the declared spectral end. */
+    if (recover) {
+        for (unsigned g = 0; g < ics->num_window_groups; ++g)
+            for (unsigned b = 0; b < ics->max_sfb; ++b) {
+                unsigned cb = ics->sfb_cb[g][b];
+                if (cb == 14 || cb == 15) {
+                    bits_skip(bs, length);
+                    *recover = true;
+                    return FAAD_OK;
+                }
+            }
+    }
+    return FAAD_ERR_DECODE_FAILED;
 }

@@ -11,6 +11,11 @@ test('test_unit_faad_dab_dec', test_dab)
 # The tests link the archives directly; on Windows that must not import from a DLL.
 test_static_args = default_lib == 'static' ? ['-DFAAD_STATIC', '-DFAAC_STATIC'] : []
 
+test_drm = executable('test_drm_dec', 'test_drm_dec.c',
+    c_args: faad_c_args + test_static_args,
+    include_directories: ['..', '../..', '../../include', common_inc], link_with: [libfaad])
+test('test_unit_faad_drm', test_drm)
+
 test_faad = executable('test_faad', 'test_faad.c',
     c_args: faad_c_args + test_static_args,
     include_directories: ['..', '../..', '../../include', common_inc],

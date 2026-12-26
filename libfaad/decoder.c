@@ -501,7 +501,7 @@ static uint32_t output_sample_bytes(enum faad_output_format f)
 static uint32_t output_capacity(const faad_decoder *dec)
 {
     uint32_t channels = MAX_CHANNELS;
-    if (dec->config.stream_format == FAAD_STREAM_RAW && dec->asc_parsed && (dec->asc.num_channels || dec->asc.pce.channels))
+    if (dec->config.stream_format != FAAD_STREAM_ADTS && dec->asc_parsed && (dec->asc.num_channels || dec->asc.pce.channels))
         channels = asc_channels(&dec->asc);
 #ifndef FAAD_DISABLE_PS
     if (channels < 2) channels = 2;
@@ -911,7 +911,8 @@ static faad_status resolve_config(const faad_config *cfg, faad_config *resolved)
     if ((uint32_t)resolved->drc_effect > FAAD_DRC_EFFECT_DIALOG) return FAAD_ERR_INVALID_ARGUMENT;
 #endif
 #undef COPY_CONFIG_FIELD
-    return (resolved->stream_format == FAAD_STREAM_RAW || resolved->stream_format == FAAD_STREAM_ADTS)
+    return (resolved->stream_format == FAAD_STREAM_DRM ||
+            resolved->stream_format == FAAD_STREAM_RAW || resolved->stream_format == FAAD_STREAM_ADTS)
         && (resolved->output_format == FAAD_OUTPUT_16BIT || resolved->output_format == FAAD_OUTPUT_24BIT
             || resolved->output_format == FAAD_OUTPUT_24IN32 || resolved->output_format == FAAD_OUTPUT_FLOAT)
         && downmix_mode_is_valid(resolved->downmix_mode) ? FAAD_OK : FAAD_ERR_INVALID_ARGUMENT;
@@ -969,7 +970,8 @@ static faad_status init_decoder(faad_decoder *dec, const faad_config *resolved,
     if (asc_buf && asc_len > 0) {
         BitReader bs;
         bits_init(&bs, asc_buf, asc_len);
-        faad_status st = asc_decode(&bs, &dec->asc);
+        faad_status st = resolved->stream_format == FAAD_STREAM_DRM
+            ? faad_drm_config(asc_buf, asc_len, &dec->asc) : asc_decode(&bs, &dec->asc);
         if (st != FAAD_OK) return st;
 #ifndef FAAD_DISABLE_USAC
         if (dec->asc.object_type == FAAD_OBJ_XHE_AAC) {
@@ -1140,7 +1142,7 @@ FAADAPI faad_status faad_decoder_open(const faad_config *config,
     faad_config resolved;
     if (resolve_config(config, &resolved) != FAAD_OK
         || ((asc_buf == NULL) != (asc_len == 0))
-        || (resolved.stream_format == FAAD_STREAM_RAW && !asc_len))
+        || (resolved.stream_format != FAAD_STREAM_ADTS && !asc_len))
         return FAAD_ERR_INVALID_ARGUMENT;
 #ifdef FAAD_DISABLE_DOWNMIX
     if (resolved.downmix_mode != FAAD_DOWNMIX_NONE) return FAAD_ERR_UNSUPPORTED;
@@ -1576,7 +1578,7 @@ FAADAPI faad_status faad_decode_frame(faad_decoder *decoder,
         return FAAD_ERR_INVALID_ARGUMENT;
     /* RAW lengths enter bit-count arithmetic directly. ADTS lengths are
      * bounded by the 13-bit frame header before payload parsing. */
-    if (decoder->config.stream_format == FAAD_STREAM_RAW && in_bytes > UINT32_MAX / 8)
+    if (decoder->config.stream_format != FAAD_STREAM_ADTS && in_bytes > UINT32_MAX / 8)
         return FAAD_ERR_INVALID_ARGUMENT;
     uint32_t sample_bytes = output_sample_bytes(decoder->config.output_format);
     if (sample_bytes != 3 && ((uintptr_t)out_pcm & (sample_bytes - 1)))
@@ -1690,7 +1692,16 @@ FAADAPI faad_status faad_decode_frame(faad_decoder *decoder,
 #endif
 
     bool saw_end = false;
-    if (decode_success) {
+    if (decoder->config.stream_format == FAAD_STREAM_DRM) {
+        faad_status st = faad_drm_decode(&bs, decoder, &degraded);
+        if (st != FAAD_OK) return st;
+        ch_idx = decoder->core_channels;
+        occupied = (1u << ch_idx) - 1;
+#ifndef FAAD_DISABLE_SBR
+        elem_nch[0] = (uint8_t)ch_idx;
+#endif
+        saw_end = true; /* DRM has no raw_data_block terminator. */
+    } else if (decode_success) {
         /* Fill elements (SBR) follow the last channel element, so the loop
          * runs to END even once every channel slot is taken. */
         while (bits_get_consumed(&bs) + 3 <= bs.len * 8) {
@@ -1903,7 +1914,7 @@ FAADAPI faad_status faad_decode_frame(faad_decoder *decoder,
     if (decode_success && !faad_layout_frozen(decoder) && !decoder->asc.num_channels && !decoder->asc.pce.channels)
         faad_layout_infer(decoder, seq);
     /* A fixed RAW layout also fixes the lifetime output capacity. */
-    if (decoder->config.stream_format == FAAD_STREAM_RAW && (decoder->asc.num_channels || decoder->asc.pce.channels)
+    if (decoder->config.stream_format != FAAD_STREAM_ADTS && (decoder->asc.num_channels || decoder->asc.pce.channels)
         && ch_idx > asc_channels(&decoder->asc))
         return FAAD_ERR_DECODE_FAILED;
 

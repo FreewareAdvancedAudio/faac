@@ -14,6 +14,7 @@
  */
 
 #include "faad_internal.h"
+#include "drm_aac.h"
 #include "sbr_tables.h"
 #include "fft.h"
 
@@ -988,6 +989,7 @@ static faad_status sbr_read_extension(struct faad_decoder *dec, BitReader *bs, u
     /* sbr_single_channel_element / sbr_channel_pair_element (§4.6.18.3.4) */
     bool data_extra = bits_get(bs, 1);
     if (data_extra) bits_skip(bs, 4 * (uint32_t)nch); /* bs_reserved, ahead of bs_coupling */
+    if (dec->config.stream_format == FAAD_STREAM_DRM && nch == 1) bits_skip(bs, 1);
     if (!sbr_read_channels(bs, el, chs, nch, FRAME_IS_960(dec) ? 15 : 16, NULL, false)) return FAAD_ERR_DECODE_FAILED;
 #ifdef FAAD_STATS
     g_faadStats.sbrEnvelopeSum += chs[0].L_E;
@@ -1068,6 +1070,9 @@ faad_status sbr_decode_extension(struct faad_decoder *dec, BitReader *bs, uint32
     if (dec->ps) memcpy(saved_ps, dec->ps, sizeof(saved_ps));
 #endif
     faad_status st = sbr_read_extension(dec, bs, ch0, syntax_id, crc);
+    if (st == FAAD_OK && !bs->overread && dec->config.stream_format == FAAD_STREAM_DRM &&
+        drm_crc8(bs->buffer+1, bits_get_consumed(bs)-8) != bs->buffer[0])
+        st = FAAD_ERR_DECODE_FAILED;
     if (bs->overread && st == FAAD_OK) st = FAAD_ERR_DECODE_FAILED;
     if (st != FAAD_OK) {
         sbr_restore(&saved, &dec->sbr_el[ch0], &dec->sbr[ch0], (int)nch);

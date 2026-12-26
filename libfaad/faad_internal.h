@@ -217,8 +217,8 @@ faad_status asc_decode(BitReader *bs, AudioSpecificConfig *asc);
 faad_status adts_decode_header(BitReader *bs, AudioSpecificConfig *asc, uint32_t *frame_length);
 
 #define MAX_SFB       52 /* long blocks reach 51 bands, short ones 8 x 15 */
-#define TNS_MAX_ORDER 12 /* AAC-LC: 12 for long blocks, 7 for short */
-#define TNS_ORDER_LIMIT 15 /* what tns_filter() takes: USAC goes this far */
+#define TNS_MAX_ORDER 20 /* DRM long blocks. Ordinary AAC-LC is limited to 12. */
+#define TNS_ORDER_LIMIT TNS_MAX_ORDER /* Shared filter also handles USAC (up to 15). */
 
 typedef struct {
     uint16_t frame_len_long; /* 1024 or 960 */
@@ -840,6 +840,9 @@ void apply_tns(ICSInfo *ics, float *spec);
 void tns_filter(float *spec, int num_lines, int dir, const int8_t *coef, int order, int res_idx);
 void imdct_and_window(struct faad_decoder *dec, uint32_t ch, uint8_t window_sequence, uint8_t window_shape, float *spec, float *out_pcm);
 
+faad_status faad_drm_config(const uint8_t *data, uint32_t len, AudioSpecificConfig *asc);
+faad_status faad_drm_decode(BitReader *bs, struct faad_decoder *dec, bool *degraded);
+faad_status faad_drm_spectrum(BitReader *bs, ICSInfo *ics, float *spec, unsigned length, unsigned longest, bool *recover);
 faad_status decode_pce(BitReader *bs, struct faad_decoder *dec, bool keep_layout);
 /* A PCE with the speaker heights of its comment applied to its elements. */
 bool parse_pce(asc_bitreader *br, AscPce *pce);
