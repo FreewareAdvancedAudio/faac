@@ -47,6 +47,8 @@ typedef struct {
     int stuffedBits;   /* what BuildFrame stuffed into the last frame */
     int sbrBits;       /* SBR payload BuildFrame wrote into the last frame */
     int prevWant;      /* previous frame's core bits if it was stuffed, else 0 */
+    int idle;          /* frames in a row that code no spectrum */
+    int pauseBits;     /* saved by idle frames, still to be spent */
 } RateControl;
 
 /* Opens the account and, for CBR, sizes the reservoir from the resolved rate. */
