@@ -85,7 +85,8 @@ Force the AAC profile:
 .BR encoder-usac=true ,
 needs MP4 or raw output, takes mono or stereo input and is
 never chosen by
-.BR auto ),
+.BR auto ;
+FFmpeg 9.1 does not play its mode for mono speech at up to 32 kbit/s),
 or
 .B auto
 (default), which selects LC or HE-AAC v1 from the bitrate and sample rate:
