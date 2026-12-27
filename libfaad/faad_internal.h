@@ -562,6 +562,7 @@ static inline uint32_t faad_downmix_lfe_channel(const struct faad_decoder *dec, 
 /* Core-rate QMF delay; public metadata converts it to output samples. */
 #define FAAD_SBR_CORE_DELAY 481u
 void setup_sfb_offsets(ICSInfo *ics, uint32_t sample_rate);
+float intensity_scale(int position); /* 2^(-position/4) */
 faad_status decode_scale_factor_data(BitReader *bs, ICSInfo *ics, uint32_t sample_rate);
 faad_status decode_spectral_data(BitReader *bs, ICSInfo *ics, float *spec);
 void apply_pns(ICSInfo *ics, float *spec, uint32_t *pns_seed);

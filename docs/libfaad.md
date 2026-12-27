@@ -59,8 +59,10 @@ Windows DLL.
 
 An undefined `MAX_CHANNELS` is 8 (`-Dmax-channels`), and every feature is built unless
 you define `FAAD_DISABLE_SBR`, `FAAD_DISABLE_PS`, `FAAD_DISABLE_DAB` or
-`FAAD_DISABLE_DRC`, which is what the `decoder-*` options do. Check the result with
-`faad_get_library_info()`.
+`FAAD_DISABLE_DRC`, which is what the `decoder-*` options do. Check the
+result with `faad_get_library_info()`. Define `FAAC_CONST_TABLES` for the
+`const-tables` option, which changes where the
+[tables](#allocation-and-memory) are stored.
 
 ## Supported streams
 
@@ -302,17 +304,41 @@ are not guarantees:
 
 | Build | Decoder state | Shared tables (.bss, once per process) | 16-bit PCM buffer |
 |---|---|---|---|
-| 2 channels, SBR+PS | 116 KB | 52.7 KB | 8 KB |
-| 2 channels, LC only (`-Ddecoder-sbr=false`) | 41 KB | 34.3 KB | 4 KB |
-| 8 channels, SBR+PS (default) | 336 KB | 52.7 KB | 32 KB |
+| 2 channels, SBR+PS | 116 KB | 58 KB | 8 KB |
+| 2 channels, LC only (`-Ddecoder-sbr=false`) | 41 KB | 45 KB | 4 KB |
+| 8 channels, SBR+PS (default) | 336 KB | 58 KB | 32 KB |
 
 - Totals exclude shared tables, input and your PCM buffer.
+- `-Ddecoder-dab=false` takes about 13 KB off the shared tables.
 - Writable tables are initialized at first open and stay in static storage; their
   placement depends on the linker configuration.
+- `-Dconst-tables=true` stores them as constant data instead. That frees the static
+  RAM, for about 20 KB more flash (LC only) to 40 KB (all features), and the first
+  open no longer computes them. Decoding can be slower where flash is; see
+  [Tables in flash](#tables-in-flash).
 - Per-frame scratch is in the instance; measure stack on your target.
 - Independent handles may run concurrently; one handle belongs to one thread at a
   time. Stats builds use process-global diagnostics and need external
   serialization.
+
+### Tables in flash
+
+An ESP32-S3 decodes as fast with `const-tables` as without. A classic ESP32 reads
+flash through a 32 KB cache and is up to a third slower, depending on where the linker
+places the code and tables. Keeping only the transform tables in RAM (16 KB) brings an
+LC-only decoder back to full speed. ESP-IDF does this without a change to libfaad, with
+a linker fragment that names your component's archive:
+
+```
+[mapping:faad_tables]
+archive: libfaad.a
+entries:
+    fft:twiddles (noflash_data)
+    imdct:dct4_cos_1024 (noflash_data)
+    imdct:dct4_sin_1024 (noflash_data)
+    imdct:sine_window_2048 (noflash_data)
+    imdct:kbd_window_2048 (noflash_data)
+```
 
 ### Running without a heap
 

@@ -17,13 +17,11 @@
 #include "sbr_tables.h"
 
 #ifndef FAAD_DISABLE_PS
+#include "ps_tables.h"
 
 /* Band layout for the 20- and 34-parameter configurations. */
-static const int ps_nr_par_bands[2]    = { 20, 34 };
 static const int ps_nr_ipdopd_bands[2] = { 11, 17 };
-static const int ps_nr_bands[2]        = { 71, 91 };
 static const int ps_decay_cutoff[2]    = { 10, 32 };
-static const int ps_nr_allpass[2]      = { 30, 50 };
 static const int ps_short_delay_band[2] = { 42, 62 };
 #define PS_DECAY_SLOPE 0.05f
 
@@ -31,117 +29,12 @@ static const uint8_t ps_nr_iidicc_par[6] = { 10, 20, 34, 10, 20, 34 };
 static const uint8_t ps_nr_ipdopd_par[6] = { 5, 11, 17, 5, 11, 17 };
 static const uint8_t ps_num_env_tab[2][4] = { { 0, 1, 2, 4 }, { 1, 2, 3, 4 } };
 
-/* Table 8.48 / 8.49: parameter band b(k) of each hybrid sub-band k. */
-static const int8_t ps_k_to_b_20[71] = {
-     1,  0,  0,  1,  2,  3,  4,  5,  6,  7,  8,  9, 10, 11, 12, 13, 14, 14, 15,
-    15, 15, 16, 16, 16, 16, 17, 17, 17, 17, 17, 18, 18, 18, 18, 18, 18, 18, 18,
-    18, 18, 18, 18, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19,
-    19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19
-};
-static const int8_t ps_k_to_b_34[91] = {
-     0,  1,  2,  3,  4,  5,  6,  6,  7,  2,  1,  0, 10, 10,  4,  5,  6,  7,  8,
-     9, 10, 11, 12,  9, 14, 11, 12, 13, 14, 15, 16, 13, 16, 17, 18, 19, 20, 21,
-    22, 22, 23, 23, 24, 24, 25, 25, 26, 26, 27, 27, 27, 28, 28, 28, 29, 29, 29,
-    30, 30, 30, 31, 31, 31, 31, 32, 32, 32, 32, 33, 33, 33, 33, 33, 33, 33, 33,
-    33, 33, 33, 33, 33, 33, 33, 33, 33, 33, 33, 33, 33, 33, 33
-};
-
-/* Hybrid filter prototypes (§8.6.4.3), first 7 of 13 symmetric taps. */
-static const float ps_g0_q8[7]  = { 0.00746082949812f, 0.02270420949825f, 0.04546865930473f, 0.07266113929591f, 0.09885108575264f, 0.11793710567217f, 0.125f };
-static const float ps_g0_q12[7] = { 0.04081179924692f, 0.03812810994926f, 0.05144908135699f, 0.06399831151592f, 0.07428313801106f, 0.08100347892914f, 0.08333333333333f };
-static const float ps_g1_q8[7]  = { 0.01565675600122f, 0.03752716391991f, 0.05417891378782f, 0.08417044116767f, 0.10307344158036f, 0.12222452249753f, 0.125f };
-static const float ps_g2_q4[7]  = { -0.05908211155639f, -0.04871498374946f, 0.0f, 0.07778723915851f, 0.16486303567403f, 0.23279856662996f, 0.25f };
+/* Two-way split of the 20-band layout (§8.6.4.3), first 7 of 13 symmetric taps. */
 static const float ps_g1_q2[7]  = { 0.0f, 0.01899487526049f, 0.0f, -0.07293139167538f, 0.0f, 0.30596630545168f, 0.5f };
-
-/* IID quantization levels in dB (Tables 8.24 / 8.25) and ICC values (Table 8.26). */
-static const int8_t ps_iid_db_default[15] = { -25, -18, -14, -10, -7, -4, -2, 0, 2, 4, 7, 10, 14, 18, 25 };
-static const int8_t ps_iid_db_fine[31] = { -50, -45, -40, -35, -30, -25, -22, -19, -16, -13, -10, -8, -6, -4, -2, 0,
-                                           2, 4, 6, 8, 10, 13, 16, 19, 22, 25, 30, 35, 40, 45, 50 };
-static const float ps_icc_invq[8] = { 1.0f, 0.937f, 0.84118f, 0.60092f, 0.36764f, 0.0f, -0.589f, -1.0f };
-
-/* Sub-band center frequencies in QMF-band units, hybrid bands only. */
-static const int8_t ps_f_center_20[10] = { -3, -1, 1, 3, 5, 7, 10, 14, 18, 22 };            /* /8  */
-static const int8_t ps_f_center_34[32] = { 2, 6, 10, 14, 18, 22, 26, 30, 34, -10, -6, -2, 51, 57, 15, 21,
-                                           27, 33, 39, 45, 54, 66, 78, 42, 102, 66, 78, 90, 102, 114, 126, 90 }; /* /24 */
-
-/* The complex hybrid filters G_q(n) = g(n) exp(-j 2pi/Q (q + 1/2)(n - 6))
- * for each prototype and split factor Q, taps 0..6 (the rest by symmetry).
- * The 20-band layout splits QMF band 0 eight ways (prototype g0); the
- * 34-band layout splits band 0 twelve ways (g0), band 1 eight ways (g1) and
- * bands 2..4 four ways (g2). */
-static float ps_split8_g0[8][7][2], ps_split12_g0[12][7][2], ps_split8_g1[8][7][2], ps_split4_g2[4][7][2];
-static float ps_phi_fract[2][50][2];
-static float ps_q_fract[2][50][3][2];
-static float ps_HA[46][8][4], ps_HB[46][8][4];
-static void ps_init_band_maps(void);
-
-static void ps_init_split_filters(void)
-{
-    static const struct { float (*coef)[7][2]; const float *proto; uint8_t Q; } split[4] = {
-        { ps_split8_g0, ps_g0_q8, 8 }, { ps_split12_g0, ps_g0_q12, 12 },
-        { ps_split8_g1, ps_g1_q8, 8 }, { ps_split4_g2, ps_g2_q4, 4 },
-    };
-    for (int i = 0; i < 4; i++) {
-        for (int q = 0; q < split[i].Q; q++) {
-            for (int n = 0; n < 7; n++) {
-                double phase = -2.0 * M_PI * (q + 0.5) * (n - 6) / split[i].Q;
-                split[i].coef[q][n][0] = (float)(split[i].proto[n] * cos(phase));
-                split[i].coef[q][n][1] = (float)(split[i].proto[n] * sin(phase));
-            }
-        }
-    }
-}
 
 void init_ps_tables(void)
 {
-    static const double links[3] = { 0.43, 0.75, 0.347 };
-    const double gain = 0.39;
-
-    ps_init_split_filters();
-
-    for (int is34 = 0; is34 < 2; is34++) {
-        for (int k = 0; k < ps_nr_allpass[is34]; k++) {
-            double fc;
-            if (!is34) fc = (k < 10) ? ps_f_center_20[k] / 8.0 : k - 6.5;
-            else       fc = (k < 32) ? ps_f_center_34[k] / 24.0 : k - 26.5;
-            for (int m = 0; m < 3; m++) {
-                double th = -M_PI * links[m] * fc;
-                ps_q_fract[is34][k][m][0] = (float)cos(th);
-                ps_q_fract[is34][k][m][1] = (float)sin(th);
-            }
-            double th = -M_PI * gain * fc;
-            ps_phi_fract[is34][k][0] = (float)cos(th);
-            ps_phi_fract[is34][k][1] = (float)sin(th);
-        }
-    }
-
-    /* Mixing matrices (§8.6.4.6.2 type A, §8.6.4.6.3 type B) for every IID/ICC index. */
-    for (int i = 0; i < 46; i++) {
-        double db = (i < 15) ? ps_iid_db_default[i] : ps_iid_db_fine[i - 15];
-        double c = pow(10.0, db / 20.0);
-        double c1 = sqrt(2.0) / sqrt(1.0 + c * c);
-        double c2 = c * c1;
-        for (int icc = 0; icc < 8; icc++) {
-            double alpha = 0.5 * acos(ps_icc_invq[icc]);
-            double beta = alpha * (c1 - c2) / sqrt(2.0);
-            ps_HA[i][icc][0] = (float)(c2 * cos(beta + alpha));
-            ps_HA[i][icc][1] = (float)(c1 * cos(beta - alpha));
-            ps_HA[i][icc][2] = (float)(c2 * sin(beta + alpha));
-            ps_HA[i][icc][3] = (float)(c1 * sin(beta - alpha));
-
-            double rho = ps_icc_invq[icc] > 0.05 ? ps_icc_invq[icc] : 0.05;
-            double a = 0.5 * atan2(2.0 * c * rho, c * c - 1.0);
-            double mu = c + 1.0 / c;
-            mu = sqrt(1.0 + (4.0 * rho * rho - 4.0) / (mu * mu));
-            double gamma = atan(sqrt((1.0 - mu) / (1.0 + mu)));
-            if (a < 0) a += M_PI / 2;
-            ps_HB[i][icc][0] = (float)( sqrt(2.0) * cos(a) * cos(gamma));
-            ps_HB[i][icc][1] = (float)( sqrt(2.0) * sin(a) * cos(gamma));
-            ps_HB[i][icc][2] = (float)(-sqrt(2.0) * sin(a) * sin(gamma));
-            ps_HB[i][icc][3] = (float)( sqrt(2.0) * cos(a) * sin(gamma));
-        }
-    }
-    ps_init_band_maps();
+    build_ps_tables();
 }
 
 /* Bitstream (§8.6.2) */
@@ -354,7 +247,7 @@ void ps_read_data(struct faad_decoder *dec, BitReader *bs, uint32_t bits_left)
 /* One slot of a Q-way split of one QMF band. The 13-tap filters f_q share
  * the symmetric real prototype, so f_q[12-j] = conj(f_q[j]) and each tap
  * pair costs one complex multiply: f x_j + conj(f) x_{12-j}. */
-static void ps_split_slot(float out[][2], float (*in)[2], float (*f)[7][2], int bands)
+static void ps_split_slot(float out[][2], float (*in)[2], PSCoef (*f)[7][2], int bands)
 {
     for (int q = 0; q < bands; q++) {
         float sr = f[q][6][0] * in[6][0], si = f[q][6][0] * in[6][1];
@@ -524,60 +417,6 @@ static void ps_decorrelate_slot(PSState *ps, float s[PS_NR_BANDS][2], float d[PS
 
 /* Parameter band layouts */
 
-/* The 10, 20 and 34-band layouts meet when a frame switches layout or
- * codes IPD/OPD on fewer bands: parameters and the previous frame's mixing
- * matrix have to be read on another grid. The 10-band layout pairs the
- * 20-band one. Between 20 and 34 bands, a target band takes the mean of the
- * source bands whose center frequency falls inside it, or the nearest one;
- * those maps are built from the band centers at start. */
-typedef struct { uint8_t first, count; } PSBandMap;
-static PSBandMap ps_map_34_20[20], ps_map_20_34[34];
-
-static void ps_layout_centers(bool is34, float *center)
-{
-    const int8_t *k_to_b = is34 ? ps_k_to_b_34 : ps_k_to_b_20;
-    int count[PS_NR_PAR] = { 0 };
-    for (int b = 0; b < ps_nr_par_bands[is34]; b++) center[b] = 0.0f;
-    for (int k = 0; k < ps_nr_bands[is34]; k++) {
-        float f = !is34 ? ((k < 10) ? ps_f_center_20[k] / 8.0f : k - 6.5f)
-                        : ((k < 32) ? ps_f_center_34[k] / 24.0f : k - 26.5f);
-        center[k_to_b[k]] += fabsf(f);
-        count[k_to_b[k]]++;
-    }
-    for (int b = 0; b < ps_nr_par_bands[is34]; b++) center[b] /= (float)count[b];
-}
-
-static void ps_build_band_map(PSBandMap *map, const float *src, int n_src, const float *dst, int n_dst)
-{
-    for (int j = 0; j < n_dst; j++) {
-        float lo = j ? 0.5f * (dst[j - 1] + dst[j]) : 0.0f;
-        float hi = (j + 1 < n_dst) ? 0.5f * (dst[j] + dst[j + 1]) : 1e9f;
-        int first = -1, count = 0;
-        for (int i = 0; i < n_src; i++) {
-            if (src[i] < lo || src[i] >= hi) continue;
-            if (first < 0) first = i;
-            count++;
-        }
-        if (count == 0) {
-            first = 0;
-            for (int i = 1; i < n_src; i++)
-                if (fabsf(src[i] - dst[j]) < fabsf(src[first] - dst[j])) first = i;
-            count = 1;
-        }
-        map[j].first = (uint8_t)first;
-        map[j].count = (uint8_t)count;
-    }
-}
-
-static void ps_init_band_maps(void)
-{
-    float c20[PS_NR_PAR], c34[PS_NR_PAR];
-    ps_layout_centers(false, c20);
-    ps_layout_centers(true, c34);
-    ps_build_band_map(ps_map_34_20, c34, 34, c20, 20);
-    ps_build_band_map(ps_map_20_34, c20, 20, c34, 34);
-}
-
 /* How the bands of one layout read those of another: the mean over a range, on
  * the 20-band grid for 10 bands, which are two each there. NULL: band by band. */
 typedef struct {
@@ -651,7 +490,7 @@ static void ps_pd_smooth(int pd0, int pd1, int pd2, float *re, float *im)
 static void ps_mixing_matrices(PSState *ps)
 {
     bool is34 = ps->is34;
-    float (*H_LUT)[8][4] = (ps->icc_mode < 3) ? ps_HA : ps_HB;
+    PSCoef (*H_LUT)[8][4] = (ps->icc_mode < 3) ? ps_HA : ps_HB;
     int8_t iid_m[PS_MAX_ENV][PS_NR_PAR], icc_m[PS_MAX_ENV][PS_NR_PAR], ipd_m[PS_MAX_ENV][PS_NR_PAR], opd_m[PS_MAX_ENV][PS_NR_PAR];
     float (*H)[2][PS_MAX_ENV + 1][PS_NR_PAR] = ps->H; /* [matrix entry][re/im][border][band] */
 
@@ -677,11 +516,11 @@ static void ps_mixing_matrices(PSState *ps)
 
     for (int e = 0; e < ps->num_env; e++) {
         for (int b = 0; b < ps_nr_par_bands[is34]; b++) {
-            int iid = iid_m[e][b] + 7 + 23 * (ps->iid_quant ? 1 : 0);
-            int icc = icc_m[e][b] & 7;
-            if (iid < 0) iid = 0;
-            if (iid > 45) iid = 45;
-            float h[4] = { H_LUT[iid][icc][0], H_LUT[iid][icc][1], H_LUT[iid][icc][2], H_LUT[iid][icc][3] };
+            int iid = iid_m[e][b], level = abs(iid);
+            if (level > (ps->iid_quant ? 15 : 7)) level = ps->iid_quant ? 15 : 7;
+            PSCoef *m = H_LUT[ps_level_row[ps->iid_quant][level]][icc_m[e][b] & 7];
+            float h[4] = { m[0], m[1], m[2], m[3] };
+            if (iid < 0) { h[0] = m[1]; h[1] = m[0]; h[2] = -m[3]; h[3] = -m[2]; }
             float hi[4] = { 0, 0, 0, 0 };
             if (ps->enable_ipdopd && b < ps_nr_ipdopd_bands[is34]) {
                 int opd = opd_m[e][b] & 7, ipd = ipd_m[e][b] & 7;

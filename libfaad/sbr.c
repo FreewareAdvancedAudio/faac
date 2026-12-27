@@ -18,6 +18,8 @@
 #include "fft.h"
 
 #ifndef FAAD_DISABLE_SBR
+#include "qmf_tables.h"
+
 #define SBR_NOISE_FLOOR_OFFSET 6
 
 /* Limiter gains (§4.6.18.7.5), amplitude domain: -3 dB, 0 dB, +3 dB, none. */
@@ -29,39 +31,10 @@ static const float sbr_h_smooth[5] = {
     0.11516383427084f, 0.03183050093751f
 };
 
-/* Twiddles for the FFT-based QMF banks */
-
-static float ana_pre_c[64], ana_pre_s[64];   /* exp(+j*pi*n/64) */
-static float ana_post_c[32], ana_post_s[32]; /* exp(-j*pi*(k+1/2)/128) */
-static float syn_rot_c[32], syn_rot_s[32];   /* exp(-j*pi*(n+1/8)/64) */
-static float syn_a_c[32], syn_a_s[32];       /* the same, over 128 */
-static float syn_b_c[32], syn_b_s[32];       /* the same times exp(+j*2*pi*k/64), over 128 */
-
-/* The shared table holds the first 384 prototype taps; the rest mirror them,
- * with a sign flip at the taps 384 and 512. */
-static float qmf_win[640];
 void init_qmf_twiddles(void)
 {
     fft_init();
-    for (int n = 0; n < 640; n++)
-        qmf_win[n] = n < 384 ? qmf_c[n] : (n == 384 || n == 512 ? -qmf_c[640 - n] : qmf_c[640 - n]);
-    for (int n = 0; n < 64; n++) {
-        ana_pre_c[n] = (float)cos(M_PI * n / 64.0);
-        ana_pre_s[n] = (float)sin(M_PI * n / 64.0);
-    }
-    for (int k = 0; k < 32; k++) {
-        ana_post_c[k] = (float)cos(-0.5 * M_PI * (k + 0.5) / 64.0);
-        ana_post_s[k] = (float)sin(-0.5 * M_PI * (k + 0.5) / 64.0);
-    }
-    for (int n = 0; n < 32; n++) {
-        double a = -M_PI * (n + 0.125) / 64.0, b = a + 2.0 * M_PI * n / 64.0;
-        syn_rot_c[n] = (float)cos(a);
-        syn_rot_s[n] = (float)sin(a);
-        syn_a_c[n] = (float)(cos(a) / 128.0);
-        syn_a_s[n] = (float)(sin(a) / 128.0);
-        syn_b_c[n] = (float)(cos(b) / 128.0);
-        syn_b_s[n] = (float)(sin(b) / 128.0);
-    }
+    build_qmf_tables();
 }
 
 /* QMF banks (§4.6.18.4, §4.6.18.8) */

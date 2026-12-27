@@ -15,112 +15,12 @@
 
 #include "faad_internal.h"
 #include "fft.h"
-
-#ifndef M_PI
-#define M_PI 3.14159265358979323846
-#endif
-
-static float kbd_window_2048[1024];
-static float sine_window_2048[1024];
-static float kbd_window_256[128];
-static float sine_window_256[128];
-
-#ifndef FAAD_DISABLE_DAB
-static float kbd_window_1920[960];
-static float sine_window_1920[960];
-static float kbd_window_240[120];
-static float sine_window_240[120];
-#endif
-
-/* DCT-IV twiddles exp(-j*pi*(n + 1/8)/M) */
-static float dct4_cos_1024[512];
-static float dct4_sin_1024[512];
-static float dct4_cos_128[64];
-static float dct4_sin_128[64];
-
-#ifndef FAAD_DISABLE_DAB
-static float dct4_cos_960[480];
-static float dct4_sin_960[480];
-static float dct4_cos_120[60];
-static float dct4_sin_120[60];
-#endif
-
-
-static double bessel_i0(double x)
-{
-    double sum = 1.0, term = 1.0, q = x * x / 4.0;
-    for (int k = 1; k < 60; k++) {
-        term *= q / ((double)k * k);
-        sum += term;
-        if (term < sum * 1e-17) break;
-    }
-    return sum;
-}
-
-/* Kaiser-Bessel-derived window, first half (ISO/IEC 14496-3 §4.6.11.3.2):
- * the cumulative Kaiser kernel, normalized, under a square root. */
-static void kbd_window(float *w, int n, double alpha)
-{
-    double sum = 0.0, run = 0.0;
-    for (int i = 0; i <= n; i++) {
-        double v = (2.0 * i / n) - 1.0;
-        sum += bessel_i0(M_PI * alpha * sqrt(1.0 - v * v));
-    }
-    for (int i = 0; i < n; i++) {
-        double v = (2.0 * i / n) - 1.0;
-        run += bessel_i0(M_PI * alpha * sqrt(1.0 - v * v));
-        w[i] = (float)sqrt(run / sum);
-    }
-}
+#include "imdct_tables.h"
 
 void init_windows(void)
 {
     fft_init();
-
-    for (int i = 0; i < 1024; i++) {
-        sine_window_2048[i] = sinf((float)M_PI * (i + 0.5f) / 2048.0f);
-    }
-    for (int i = 0; i < 128; i++) {
-        sine_window_256[i] = sinf((float)M_PI * (i + 0.5f) / 256.0f);
-    }
-#ifndef FAAD_DISABLE_DAB
-    for (int i = 0; i < 960; i++) {
-        sine_window_1920[i] = sinf((float)M_PI * (i + 0.5f) / 1920.0f);
-    }
-    for (int i = 0; i < 120; i++) {
-        sine_window_240[i] = sinf((float)M_PI * (i + 0.5f) / 240.0f);
-    }
-#endif
-
-    kbd_window(kbd_window_2048, 1024, 4.0);
-    kbd_window(kbd_window_256, 128, 6.0);
-#ifndef FAAD_DISABLE_DAB
-    kbd_window(kbd_window_1920, 960, 4.0);
-    kbd_window(kbd_window_240, 120, 6.0);
-#endif
-
-    for (int k = 0; k < 512; k++) {
-        double ang = -M_PI * (k + 0.125) / 1024.0;
-        dct4_cos_1024[k] = (float)cos(ang);
-        dct4_sin_1024[k] = (float)sin(ang);
-    }
-    for (int k = 0; k < 64; k++) {
-        double ang = -M_PI * (k + 0.125) / 128.0;
-        dct4_cos_128[k] = (float)cos(ang);
-        dct4_sin_128[k] = (float)sin(ang);
-    }
-#ifndef FAAD_DISABLE_DAB
-    for (int k = 0; k < 480; k++) {
-        double ang = -M_PI * (k + 0.125) / 960.0;
-        dct4_cos_960[k] = (float)cos(ang);
-        dct4_sin_960[k] = (float)sin(ang);
-    }
-    for (int k = 0; k < 60; k++) {
-        double ang = -M_PI * (k + 0.125) / 120.0;
-        dct4_cos_120[k] = (float)cos(ang);
-        dct4_sin_120[k] = (float)sin(ang);
-    }
-#endif
+    build_imdct_tables();
 }
 
 /* DCT-IV of length M through an M/2-point complex FFT: pack even-index

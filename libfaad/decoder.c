@@ -642,7 +642,6 @@ static void faad_init_global_tables_impl(void)
 #ifndef FAAD_DISABLE_SBR
     extern void init_qmf_twiddles(void);
 #endif
-    extern void init_is_tables(void);
 #ifndef FAAD_DISABLE_PS
     extern void init_ps_tables(void);
 #endif
@@ -653,7 +652,6 @@ static void faad_init_global_tables_impl(void)
 #ifndef FAAD_DISABLE_SBR
     init_qmf_twiddles();
 #endif
-    init_is_tables();
 #ifndef FAAD_DISABLE_PS
     init_ps_tables();
 #endif

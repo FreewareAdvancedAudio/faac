@@ -44,7 +44,6 @@
 #define imdct_and_window faad_imdct_and_window
 #define init_dequant_tables faad_init_dequant_tables
 #define init_huffman_luts faad_init_huffman_luts
-#define init_is_tables faad_init_is_tables
 #define init_ps_tables faad_init_ps_tables
 #define init_qmf_twiddles faad_init_qmf_twiddles
 #define init_windows faad_init_windows
@@ -67,6 +66,7 @@
 #define sbr_decode_extension faad_sbr_decode_extension
 #define sbr_huff_decode faad_sbr_huff_decode
 #define sbr_noise_table faad_sbr_noise_table
+#define intensity_scale faad_intensity_scale
 #define setup_sfb_offsets faad_setup_sfb_offsets
 #define g_faadStats faad_g_stats
 

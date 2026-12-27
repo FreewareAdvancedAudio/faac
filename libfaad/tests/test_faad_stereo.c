@@ -19,7 +19,7 @@
 #include <stdio.h>
 #include <string.h>
 
-void init_is_tables(void);
+void init_dequant_tables(void);
 
 #ifdef FAAD_STATS
 faadDecStats g_faadStats;
@@ -71,7 +71,7 @@ static int check(unsigned cb, unsigned mask, unsigned used, int pos, int short_w
 
 int main(void)
 {
-    init_is_tables();
+    init_dequant_tables();
     int failed = 0;
     for (unsigned cb = 14; cb <= 15; cb++)
         for (unsigned mask = 0; mask <= 2; mask++)

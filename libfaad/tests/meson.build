@@ -29,6 +29,12 @@ if host_machine.system() == 'linux' and not meson.is_cross_build() and (default_
     test('test_unit_faad_alloc', test_faad_alloc)
 endif
 
+test_faad_tables = executable('test_faad_tables', 'test_faad_tables.c', 'test_faad_tables_const.c',
+    c_args: faad_c_args,
+    include_directories: ['..', '../..', '../../include', '../../common/tests', common_inc],
+    dependencies: [libm, codec_dep])
+test('test_unit_faad_tables', test_faad_tables)
+
 test_faad_api = executable('test_faad_api', 'test_faad_api.c',
     c_args: faad_c_args + test_static_args,
     include_directories: ['..', '../..', '../../include', common_inc], link_with: [libfaad])
@@ -52,7 +58,8 @@ if get_option('decoder-sbr') and get_option('decoder-ps') and get_option('max-ch
     test('test_unit_faad_ps', test_faad_ps)
 endif
 
-test_faad_stereo = executable('test_faad_stereo', 'test_faad_stereo.c', '../stereo.c',
+test_faad_stereo = executable('test_faad_stereo', 'test_faad_stereo.c',
+    '../stereo.c', '../huffman.c', '../bits.c', '../asc.c',
     c_args: faad_c_args + test_static_args,
     include_directories: ['..', '../..', '../../include', common_inc],
     dependencies: [libm, codec_dep])
