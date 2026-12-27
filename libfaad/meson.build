@@ -10,12 +10,8 @@ faad_src = files(
     'imdct.c',
     'sbr.c',
     'ps.c',
+    'coupling.c',
 )
-
-# Small mono/stereo builds omit the rarely used AAC coupling tool.
-if get_option('max-channels') >= 3
-    faad_src += files('coupling.c')
-endif
 
 if get_option('decoder-sbr')
     faad_src += files('sbr_dec_tables.c')

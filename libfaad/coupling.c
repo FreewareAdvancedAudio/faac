@@ -17,6 +17,9 @@
  * Tables 4.8, 4.153 and 4.154). */
 #include "faad_internal.h"
 
+/* A mono or stereo decoder has no coupling channel state. */
+#if MAX_CHANNELS >= 3
+
 faad_status decode_cce(BitReader *bs, struct faad_decoder *dec)
 {
     unsigned tag = bits_get(bs, 4);
@@ -208,3 +211,5 @@ void coupling_pcm(struct faad_decoder *dec)
             couple_channel(cc, ch, dec->pcm + ch * FRAME_LEN_LONG, pcm);
     }
 }
+
+#endif
