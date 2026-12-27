@@ -25,6 +25,16 @@ _Static_assert(TNS_MAX_FILTERS <= (1 << LEN_TNS_NFILTL) - 1,
 _Static_assert(TNS_MAX_ORDER <= (1 << LEN_TNS_ORDERL) - 1,
                "TnsFilterData order exceeds what LEN_TNS_ORDERL bits can encode");
 
+/* Appends an element fed by the next one or two channels; returns the channel after them. */
+static int AddElement(AACElement *elem, ElementID type, uint8_t tag, int ch)
+{
+    elem->type = type;
+    elem->tag = tag;
+    elem->channels[0] = ch++;
+    elem->channels[1] = type == ID_CPE ? ch++ : -1;
+    return ch;
+}
+
 /**
  * Maps input channels to AAC elements (SCE, CPE, LFE), per ISO/IEC 14496-3's
  * channel configuration table: one SCE up front unless exactly 2 channels
@@ -33,7 +43,8 @@ _Static_assert(TNS_MAX_ORDER <= (1 << LEN_TNS_ORDERL) - 1,
  *
  * PCE layouts reuse that order: quad opens with a pair instead of an SCE, and
  * the 6.1 layouts are their 6.0 elements followed by an LFE. Which pairs are
- * back or side is only the PCE's to say.
+ * back or side is only the PCE's to say. 5.1.2 is the one layout whose LFE is
+ * not last: channel configuration 14 puts the top pair after it.
  */
 int InitElements(AACElement * __restrict elements, int *numElements, int numChannels, bool useLfe, int layout)
 {
@@ -50,7 +61,6 @@ int InitElements(AACElement * __restrict elements, int *numElements, int numChan
     int currentCh = 0;
     int channelsRemaining = numChannels;
 #if MAX_CHANNELS >= 6
-    /* The LFE is the last element of every layout that has one. */
     channelsRemaining -= useLfe;
 #endif
 
@@ -62,44 +72,26 @@ int InitElements(AACElement * __restrict elements, int *numElements, int numChan
         && layout != LAYOUT_QUAD
 #endif
         ) {
-        elements[currentElem].type = ID_SCE;
-        elements[currentElem].tag = sceTag++;
-        elements[currentElem].channels[0] = currentCh++;
-        elements[currentElem].channels[1] = -1;
-
-        currentElem++;
+        currentCh = AddElement(&elements[currentElem++], ID_SCE, sceTag++, currentCh);
         channelsRemaining--;
     }
 
     // CPE groups
-    while (channelsRemaining > 1) {
-        elements[currentElem].type = ID_CPE;
-        elements[currentElem].tag = cpeTag++;
-        elements[currentElem].channels[0] = currentCh++;
-        elements[currentElem].channels[1] = currentCh++;
-
-        currentElem++;
-        channelsRemaining -= 2;
+    for (; channelsRemaining > 1; channelsRemaining -= 2) {
+#if MAX_CHANNELS >= 8
+        if (layout == LAYOUT_5_1_2 && channelsRemaining == 2)
+            currentCh = AddElement(&elements[currentElem++], ID_LFE, 0, currentCh);
+#endif
+        currentCh = AddElement(&elements[currentElem++], ID_CPE, cpeTag++, currentCh);
     }
 
     // Residual SCE
-    if (channelsRemaining == 1) {
-        elements[currentElem].type = ID_SCE;
-        elements[currentElem].tag = sceTag++;
-        elements[currentElem].channels[0] = currentCh++;
-        elements[currentElem].channels[1] = -1;
-
-        currentElem++;
-    }
+    if (channelsRemaining == 1)
+        currentCh = AddElement(&elements[currentElem++], ID_SCE, sceTag++, currentCh);
 
 #if MAX_CHANNELS >= 6
-    if (useLfe) {
-        elements[currentElem].type = ID_LFE;
-        elements[currentElem].tag = 0;
-        elements[currentElem].channels[0] = currentCh++;
-        elements[currentElem].channels[1] = -1;
-        currentElem++;
-    }
+    if (useLfe && currentCh < numChannels)
+        AddElement(&elements[currentElem++], ID_LFE, 0, currentCh);
 #endif
 
     *numElements = currentElem;

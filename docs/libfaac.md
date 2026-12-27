@@ -409,47 +409,59 @@ Bandwidth is clamped to the available range; read the effective values from
 
 ## Channel order
 
-Mono and stereo use mono and L/R. For three or more channels,
-`faac_params.channel_layout` names the input order:
+`faac_params.channel_layout` names the input order, and with it the speakers:
 
-| Channels | `FAAC_LAYOUT_AAC` (default) | `FAAC_LAYOUT_WAV` |
-|---|---|---|
-| 3 | C, L, R | L, R, C |
-| 4 | C, L, R, BC | L, R, C, BC |
-| 5 | C, L, R, Ls, Rs | L, R, C, Ls, Rs |
-| 6 | C, L, R, Ls, Rs, LFE | L, R, C, LFE, Ls, Rs |
-| 8 | C, L, R, SL, SR, BL, BR, LFE | L, R, C, LFE, BL, BR, SL, SR |
+- `FAAC_LAYOUT_AAC` (default) is the order of the elements in the stream: centre
+  first, LFE last.
+- `FAAC_LAYOUT_WAV` is the order of WAVE files and of decoder output. The library
+  reorders the channels; it never mixes them.
+- The other `FAAC_LAYOUT_WAV_*` values are WAVE order too, for speakers that the
+  channel count does not imply.
 
-- `FAAC_LAYOUT_WAV` lets WAVE files and decoder output go straight in; the library
-  reorders to AAC element order. It only reorders, never mixes or downmixes.
-- Six and eight channels carry an LFE as the trailing unpaired channel
-  unless a layout below says otherwise.
-- Six more WAVE layouts have no channel count to imply them, so each has its own
-  value, named as FFmpeg names them, and the channel count must match:
+Any other order is the caller's to permute.
 
-  | `channel_layout` | Channels | Input order |
-  |---|---|---|
-  | `FAAC_LAYOUT_WAV_QUAD` | 4 | FL, FR, BL, BR (a side pair is coded the same) |
-  | `FAAC_LAYOUT_WAV_HEXAGONAL` | 6 | FL, FR, FC, BL, BR, BC |
-  | `FAAC_LAYOUT_WAV_6_0` | 6 | FL, FR, FC, BC, SL, SR |
-  | `FAAC_LAYOUT_WAV_6_1_BACK` | 7 | FL, FR, FC, LFE, BL, BR, BC |
-  | `FAAC_LAYOUT_WAV_6_1` | 7 | FL, FR, FC, LFE, BC, SL, SR |
-  | `FAAC_LAYOUT_WAV_7_0` | 7 | FL, FR, FC, BL, BR, SL, SR |
+| Layout | Channels | `channel_layout` | WAVE order | `FAAC_LAYOUT_AAC` order | Signalled by |
+|---|---|---|---|---|---|
+| Mono | 1 | either | FC | FC | configuration 1 |
+| Stereo | 2 | either | FL FR | FL FR | configuration 2 |
+| 3.0 | 3 | `WAV` | FL FR FC | FC FL FR | configuration 3 |
+| 4.0 | 4 | `WAV` | FL FR FC BC | FC FL FR BC | configuration 4 |
+| Quad | 4 | `WAV_QUAD` | FL FR BL BR | | PCE |
+| 5.0 | 5 | `WAV` | FL FR FC BL BR | FC FL FR BL BR | configuration 5 |
+| 5.1 | 6 | `WAV` | FL FR FC LFE BL BR | FC FL FR BL BR LFE | configuration 6 |
+| Hexagonal | 6 | `WAV_HEXAGONAL` | FL FR FC BL BR BC | | PCE |
+| 6.0 | 6 | `WAV_6_0` | FL FR FC BC SL SR | | PCE |
+| 6.1 back | 7 | `WAV_6_1_BACK` | FL FR FC LFE BL BR BC | | PCE |
+| 6.1 | 7 | `WAV_6_1` | FL FR FC LFE BC SL SR | | PCE, as 6.1 back |
+| 7.0 | 7 | `WAV_7_0` | FL FR FC BL BR SL SR | | PCE |
+| 7.1 | 8 | `WAV` | FL FR FC LFE BL BR SL SR | FC FL FR SL SR BL BR LFE | PCE |
+| 5.1.2 | 8 | `WAV_5_1_2` | FL FR FC LFE BL BR TFL TFR | | configuration 14, RAW only |
 
-  Their streams use channelConfiguration 0 and a PCE, like eight channels, so a
-  decoder reads each speaker where it belongs. An older library rejects these
-  values at open with `FAAC_ERR_INVALID_ARGUMENT`, and a build whose `max_channels`
-  is below the count with `FAAC_ERR_UNSUPPORTED`. Each is also a macro, so
-  `#ifdef FAAC_LAYOUT_WAV_QUAD` tests for them at compile time.
-- `FAAC_LAYOUT_WAV_6_1` is coded as 6.1 back, so decoders report back surrounds
-  and give FL, FR, FC, LFE, BL, BR, BC.
-- For any other order, permute the samples yourself and pass `FAAC_LAYOUT_AAC`.
-- Eight channels use channelConfiguration 0 and a program config element (PCE)
-  listing front, side and back pairs, so Apple, FDK, FFmpeg and libfaad read the
-  same 7.1. Configuration 7 is not used because ISO/IEC 14496-3 defines it as
+Quad, 5.0, 5.1 and 5.1.2 take a side pair (SL SR) in place of the back pair and
+code it the same. 6.1 decodes in the order of 6.1 back.
+
+The speakers reach the decoder in one of three ways:
+
+- **Channel configuration 1-6** is a number in the ADTS header or the ASC.
+- **PCE** (program config element) lists the pairs, with configuration 0. ADTS
+  repeats it every 32 frames, so that a decoder can join late; RAW has it in the
+  ASC only. 7.1 uses one because ISO/IEC 14496-3 defines configuration 7 as
   7.1 wide.
-- ADTS repeats the PCE every 32 frames so a late-joining decoder learns the layout.
-  RAW carries it in the ASC only.
+- **Channel configuration 14** fits only the ASC, as the ADTS header has three
+  bits for the number. A PCE can name top speakers only through an extension that
+  many decoders skip, so libfaac does not write one.
+
+**5.1.2 without MP4.** Any container or transport that delivers the ASC and whole
+access units will do. Open with `FAAC_STREAM_RAW`, send the bytes of
+`faac_encoder_asc()` once, and frame the access units yourself. The decoder opens
+with those bytes, as in libfaad's
+[channel layouts](libfaad.md#channel-layouts). An ADTS open returns
+`FAAC_ERR_INVALID_ARGUMENT`.
+
+**Availability.** A build whose `max_channels` is below the channel count returns
+`FAAC_ERR_UNSUPPORTED`, and a library older than a layout
+`FAAC_ERR_INVALID_ARGUMENT`. Each `WAV_*` value is also a macro, so
+`#ifdef FAAC_LAYOUT_WAV_QUAD` tests for it at compile time.
 
 ## Ownership and threading
 
@@ -697,7 +709,7 @@ being the channel count. Multiply every `bit_rate` by `channels`.
 | per-channel `bit_rate` | Whole-stream; multiply by `channels`. Zero means 64 kbit/s per channel. `info.bit_rate` is whole-stream and `peak_bit_rate` must be at least `bit_rate` |
 | more channels than `max-channels` | Open returns `FAAC_ERR_UNSUPPORTED` (it used to succeed) |
 | `faac_library_info` layout | Members are `struct_size`, `version`, `copyright`, `max_channels`, `sbr_decimation`, `flags`; recompile. `FAAC_LIB_SBR`, `FAAC_LIB_PS` and `FAAC_LIB_DRC` say whether HE-AAC v1, v2 and DRC metadata are built |
-| `use_lfe`, `channel_map`, `channel_map_count` | `channel_layout`: `FAAC_LAYOUT_AAC` (default), `_WAV` or one of the quad, hexagonal, 6.0, 6.1 and 7.0 values. Other orders are permuted by the caller. `faac.h` no longer includes `<stdbool.h>` |
+| `use_lfe`, `channel_map`, `channel_map_count` | `channel_layout`: `FAAC_LAYOUT_AAC` (default), `_WAV` or one of the quad, hexagonal, 6.0, 6.1, 7.0 and 5.1.2 values. Other orders are permuted by the caller. `faac.h` no longer includes `<stdbool.h>` |
 | `faac_encoder_info.sample_rate` | Removed; it always equalled `faac_params.sample_rate` (HE-AAC included). Use the value you passed |
 | `faac_encoder_info.bit_rate`, `.quant_quality` | `bit_rate` is whole-stream; `quant_quality` is now `quality` |
 | `faac_encoder_info.pns_level` | Removed; the encoder chooses the PNS level and you only switch `FAAC_FLAG_PNS` |

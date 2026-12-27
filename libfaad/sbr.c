@@ -1446,8 +1446,11 @@ void sbr_apply(struct faad_decoder *dec, uint32_t num_ch, float *pcm)
     float Q0[2][SBR_MAX_NQ], Q1[2][SBR_MAX_NQ];
     /* The omitted LFE element needs no SBR output or per-channel history. */
     uint32_t lfe_channel = faad_downmix_lfe_channel(dec, num_ch);
-    if (lfe_channel < num_ch) num_ch--;
     for (uint32_t ch = 0; ch < num_ch; ) {
+        if (ch == lfe_channel) {
+            ch++;
+            continue;
+        }
         SBRElement *el = &dec->sbr_el[ch];
         /* After a change of element layout, a channel can still hold another
          * element's payload: pair and enhance only the channels this element

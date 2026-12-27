@@ -190,16 +190,12 @@ enum faad_stream_flag {
  * struct_size to sizeof(faad_stream_info) before faad_decoder_get_info(); it is
  * updated to the bytes populated.
  *
- * Configured output order (WAVE order, so it can be fed straight back to the
- * encoder as FAAC_LAYOUT_WAV): mono FC; stereo FL FR; surround FL FR FC, then BC
- * (4), BL BR (5), LFE BL BR (6), or LFE BL BR SL SR (8). Eight channels from
- * channelConfiguration 0 with an equivalent PCE are reported in WAVE order
- * with side and back pairs. FAAC signals front C/front pair, side pair,
- * back pair and LFE, unambiguously for Apple, FDK, FFmpeg and faad.
- * Configuration 7 streams are read as 7.1 wide: FL FR FC LFE BL BR FLC FRC;
- * configuration 12 is the side/back 7.1 and 11 is 6.1.
- * Other PCE layouts are placed by their elements' speakers; a layout that cannot be
- * placed retains element order and reports mask 0.
+ * Output is in WAVE speaker order, so it can go back to the encoder as
+ * FAAC_LAYOUT_WAV or the FAAC_LAYOUT_WAV_* value of its speakers: mono FC;
+ * stereo FL FR; surround FL FR FC, then LFE, back, side and top speakers, as
+ * channel_mask lists them. channelConfiguration 7 is 7.1 wide, with FLC FRC
+ * after the back pair. A program config element whose layout cannot be placed
+ * keeps element order and reports mask 0. docs/libfaad.md has the full table.
  */
 typedef struct faad_stream_info {
     uint32_t                struct_size;      /* set by caller to sizeof(faad_stream_info) */

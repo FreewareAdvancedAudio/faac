@@ -348,8 +348,7 @@ separately (the frontend's WAVE output is always little-endian).
 | `FAAD_OUTPUT_24IN32` | 24 significant bits in a native-endian 32-bit word (ALSA S24_LE style) | 4 bytes |
 | Float | binary32, unity full scale | 4 bytes |
 
-Channel order is documented in the header. `channel_mask` uses WAVE speaker bits
-and is 0 for unknown surround layouts.
+Channels are in WAVE order; see [Channel layouts](#channel-layouts).
 
 `faad_stream_info` describes the most recently emitted PCM, or the ASC/ADTS
 snapshot before any PCM. Until ADTS is discovered, `FAAD_STREAM_FORMAT_KNOWN` is
@@ -384,6 +383,58 @@ The optional `frame_flags` output reports:
 
 Ignore unknown flag bits.
 
+### Channel layouts
+
+Output is in WAVE order, and `channel_mask` has the WAVE speaker bits. The stream
+names its speakers by `channelConfiguration`, or by a program config element (PCE):
+
+| Layout | Signalled by | Output order | `channel_mask` |
+|---|---|---|---|
+| Mono | configuration 1 | FC | `0` |
+| Stereo | configuration 2 | FL FR | `0` |
+| 3.0 | configuration 3 | FL FR FC | `0x7` |
+| 4.0 | configuration 4 | FL FR FC BC | `0x107` |
+| Quad | PCE | FL FR BL BR | `0x33` |
+| 5.0 | configuration 5 | FL FR FC BL BR | `0x37` |
+| 5.0 side | PCE | FL FR FC SL SR | `0x607` |
+| 5.1 | configuration 6 | FL FR FC LFE BL BR | `0x3F` |
+| 5.1 side | PCE | FL FR FC LFE SL SR | `0x60F` |
+| Hexagonal | PCE | FL FR FC BL BR BC | `0x137` |
+| 6.0 | PCE | FL FR FC BC SL SR | `0x707` |
+| 6.1 back | configuration 11, PCE | FL FR FC LFE BL BR BC | `0x13F` |
+| 6.1 | PCE | FL FR FC LFE BC SL SR | `0x70F` |
+| 7.0 | PCE | FL FR FC BL BR SL SR | `0x637` |
+| 7.1 | configuration 12, PCE | FL FR FC LFE BL BR SL SR | `0x63F` |
+| 7.1 wide | configuration 7 | FL FR FC LFE BL BR FLC FRC | `0xFF` |
+| 5.1.2 | configuration 14 | FL FR FC LFE BL BR TFL TFR | `0x503F` |
+| Unplaceable | PCE | element order | `0` |
+
+- **Configurations 11, 12 and 14** do not fit an ADTS header. They need
+  `FAAD_STREAM_RAW` and an ASC, which may come from an MP4 file or from any
+  transport of your own: pass the ASC to `faad_decoder_open()` and one access unit
+  per `faad_decode_frame()` call.
+- **Configuration 7** is 7.1 wide. Side/back 7.1 that an encoder wrote as 7 cannot
+  be told from it.
+- **Unplaceable** is a PCE with duplicate tags or speakers, more than two front
+  pairs, or a single side channel.
+- **Downmix:** the top pair goes into the front pair.
+- **Back to the encoder:** libfaac takes every order with a mask except 7.1 wide,
+  and mono and stereo; see its [channel order](libfaac.md#channel-order).
+
+How a PCE is read:
+
+- A front SCE is FC, a front CPE FL/FR, a side CPE SL/SR, a back SCE BC and a back
+  CPE BL/BR. With two front CPEs the first is FLC/FRC and the second FL/FR. With
+  two back CPEs and no side CPE the first is SL/SR and the second BL/BR.
+- Elements are bound to its channels by tag, and a frame must fill exactly the
+  channels it lists or it is rejected. A tag that it does not list makes the stream
+  read in element order, provided the elements so far were in that order.
+- A stream joined before its PCE takes the standard configuration that the elements
+  of its first frame match, with eight channels read as side/back 7.1. That layout
+  is fixed once PCM has been emitted, so 5.1 side joined this way keeps `0x3F`.
+- The channel count of a PCE in the ASC sizes the output buffer before the first
+  frame; ADTS discovery uses the build capacity.
+
 ## Dynamic range control
 
 Some streams carry DRC metadata (`dynamic_range_info`) and a program reference
@@ -417,6 +468,11 @@ generator, so two correct decoders differ on PNS bands: pairwise SNR on a 64 kbi
 speech stream is about 25 dB with PNS and 71 dB or better without it. Intensity
 stereo is deterministic and does not widen the gap. Encode comparison streams with
 `--no-pns`.
+
+**Channel order.** FFmpeg's decoder gives the same orders and masks for 5.1, 6.1,
+7.0 and side/back 7.1, but reads configuration 7 as front, side and back.
+libfdk-aac matches 5.1 and 7.1 with mix-down disabled but reports no mask;
+Apple's decoder returns element order, FC first and the LFE last.
 
 ## Decoder delay
 
@@ -557,59 +613,9 @@ behaviors so such programs still work, but with libfaad3 the workarounds can go.
 | `header_type` | the configured `stream_format`; no per-frame field |
 | `num_front_channels`, `num_side_channels`, `num_back_channels`, `num_lfe_channels`, `channel_position[]` | `channel_mask` and the documented order; no position array |
 
-**Channel layouts.** Review any channel reordering inherited from FAAD2: surround
-output starts FL, FR, FC, and `channel_mask` uses WAVE speaker bits rather than the
-legacy position constants.
-
-The output order and mask depend on the signalled layout:
-
-| Signalled layout | Output order | `channel_mask` | Notes |
-|---|---|---|---|
-| `channelConfiguration` 1 | FC | `0` | mono, written as plain WAV |
-| `channelConfiguration` 2 | FL FR | `0` | stereo, written as plain WAV |
-| `channelConfiguration` 3 | FL FR FC | `0x7` | |
-| `channelConfiguration` 4 | FL FR FC BC | `0x107` | |
-| `channelConfiguration` 5 | FL FR FC BL BR | `0x37` | back pair |
-| `channelConfiguration` 6 | FL FR FC LFE BL BR | `0x3F` | back pair |
-| PCE 5.0 side | FL FR FC SL SR | `0x607` | side pair |
-| PCE 5.1 side | FL FR FC LFE SL SR | `0x60F` | side pair |
-| `channelConfiguration` 7 | FL FR FC LFE BL BR FLC FRC | `0xFF` | 7.1 wide; side/back 7.1 written as 7 cannot be distinguished and is placed as wide |
-| `channelConfiguration` 11 | FL FR FC LFE BL BR BC | `0x13F` | 6.1; MP4/RAW ASC only |
-| `channelConfiguration` 12 | FL FR FC LFE BL BR SL SR | `0x63F` | 7.1 side/back; MP4/RAW ASC only |
-| PCE 7.0 | FL FR FC BL BR SL SR | `0x637` | two back pairs |
-| PCE with an unplaceable layout | element order | `0` | duplicate tags or speakers, more than two front pairs, side SCE, or no matching configuration |
-
-An inferred layout is fixed once PCM has been emitted; a PCE that arrives later
-does not change the output order or mask.
-
-- FAAC signals eight channels with `channelConfiguration` 0 plus a PCE: front
-  C/pair, side pair, back pair and LFE. ADTS repeats the in-band PCE every 32
-  frames from frame 0; MP4/RAW carry it only in the ASC.
-- A PCE maps a front SCE to FC, a front CPE to FL/FR, a side CPE to SL/SR, a
-  back SCE to BC and a back CPE to BL/BR. With two front CPEs the first is
-  FLC/FRC and the second FL/FR. With two back CPEs and no side CPE, the first
-  back pair is SL/SR and the second BL/BR (the FDK rear-surround convention).
-- A stream joined before its PCE arrives takes the standard configuration its
-  first frame's elements match, and keeps it. Eight channels are read as the
-  front, side, back 7.1 that PCE writers use, not as configuration 7. A
-  side-surround 5.1 stream that started before its PCE keeps `0x3F`, not
-  `0x60F`.
-- A stream with a placed PCE has its elements bound to the PCE's channels by
-  tag, and a frame must fill exactly the channels the PCE lists or it is
-  rejected. A tag the PCE does not list makes the stream read in element
-  order, provided the elements so far were already in that order.
-- For the layouts FAAC encodes (3, 4, 5, 6 and 8 channels with side and back
-  pairs) the output order is the order `faac` reads, so decoded PCM can be
-  passed to the encoder with every channel in place. A configuration 7 stream
-  decodes with FLC/FRC in the last two channels, which `faac` codes as SL/SR;
-  it warns about the mask.
-- A RAW ASC's PCE channel count sizes the output buffer before the first
-  frame; ADTS discovery uses the build capacity.
-
-FFmpeg's decoder matches these orders and masks for 5.1, 6.1, 7.0 and
-side/back 7.1, except that it reads configuration 7 as front, side and back.
-libfdk-aac matches 5.1 and 7.1 with mix-down disabled but reports no mask;
-Apple's decoder returns native element order, C L R first and the LFE last.
+Review any channel reordering inherited from FAAD2: surround output starts FL, FR,
+FC, and `channel_mask` uses WAVE speaker bits rather than the legacy position
+constants. See [Channel layouts](#channel-layouts).
 
 ## ABI compatibility
 
