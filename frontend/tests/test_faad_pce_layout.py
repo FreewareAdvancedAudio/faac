@@ -14,7 +14,7 @@
 
 """A 7.1 ADTS stream keeps its channel order and mask however it is joined.
 
-Usage: test_faad_pce_layout.py <faac> <faad>
+Usage: test_faad_pce_layout.py <faac> <faad> <decoder-downmix>
 """
 import math
 import os
@@ -170,7 +170,7 @@ def check_switch(faad, d, frames):
             assert tone_of(samples, channels, ch, total - 8192, 2048) == ch, ('switch', name, ch)
 
 
-def check_config7_wide(faad, d, frames):
+def check_config7_wide(faad, d, frames, downmix):
     """Configuration 7 is 7.1 wide: the pair after the centre is FLC/FRC, then FL/FR, then the surrounds."""
     path = os.path.join(d, 'config7.aac')
     open(path, 'wb').write(as_config7(frames))
@@ -180,6 +180,8 @@ def check_config7_wide(faad, d, frames):
     total = len(samples) // channels
     for ch, tone in enumerate((6, 7, 2, 3, 4, 5, 0, 1)):
         assert tone_of(samples, channels, ch, total - 8192, 2048) == tone, ('config7', ch)
+    if not downmix:
+        return
     # The inner front pair is part of the stereo downmix, at the weight of the centre.
     channels, _, samples = decode(faad, path, path + '.dm.wav', ['-d', 'stereo'])
     total = len(samples) // channels
@@ -189,7 +191,7 @@ def check_config7_wide(faad, d, frames):
         assert 0.5 < ratio < 0.9, ('config7 downmix', ch, ratio)
 
 
-def check_layouts(faac, faad, d):
+def check_layouts(faac, faad, d, downmix):
     """Other PCE layouts: order, mask, a join without the PCE, and the downmix."""
     src = os.path.join(d, 'in6.wav')
     write_wav(src, 6, TONES[:6], 0x3F)
@@ -198,7 +200,7 @@ def check_layouts(faac, faad, d):
                        capture_output=True)
     assert r.returncode == 0, r.stderr.decode(errors='replace')
     frames = adts_frames(open(ref, 'rb').read())
-    ref_dm = decode(faad, ref, ref + '.wav', ['-d', 'stereo'])
+    ref_dm = downmix and decode(faad, ref, ref + '.wav', ['-d', 'stereo'])
     # (front, side, back, lfe) in list order and the mask a full PCE gives.
     for name, lists, mask in (('back', ([0, 1], [], [1], [0]), 0x3F), ('side', ([0, 1], [1], [], [0]), 0x60F)):
         pce = pce_element(*lists)
@@ -209,7 +211,7 @@ def check_layouts(faac, faad, d):
         total = len(samples) // channels
         for ch in range(6):
             assert tone_of(samples, channels, ch, total // 2, 2048) == ch, (name, ch)
-        assert decode(faad, full, full + '.dm.wav', ['-d', 'stereo']) == ref_dm, name
+        assert not downmix or decode(faad, full, full + '.dm.wav', ['-d', 'stereo']) == ref_dm, name
         # A PCE whose tags the stream does not use still places the channels.
         odd = os.path.join(d, name + '.tags.aac')
         open(odd, 'wb').write(config0_stream(frames, pce_element(*lists, tag_base=5), 32))
@@ -230,6 +232,7 @@ def check_layouts(faac, faad, d):
 
 def main():
     faac, faad = sys.argv[1:3]
+    downmix = sys.argv[3] == 'true'
     with tempfile.TemporaryDirectory() as d:
         src = os.path.join(d, 'in.wav')
         write_wav(src)
@@ -250,8 +253,8 @@ def main():
                 for ch in range(CHANNELS):
                     assert tone_of(samples, channels, ch, start, 2048) == ch, (skip, start, ch)
         check_switch(faad, d, frames)
-        check_config7_wide(faad, d, frames)
-        check_layouts(faac, faad, d)
+        check_config7_wide(faad, d, frames, downmix)
+        check_layouts(faac, faad, d, downmix)
     print('ok')
 
 

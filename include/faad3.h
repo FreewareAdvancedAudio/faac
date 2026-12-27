@@ -101,13 +101,14 @@ enum faad_library_flag {
     FAAD_LIB_PS = 1u << 1,
     FAAD_LIB_DAB = 1u << 2,         /* Digital Audio Broadcasting: 960/120-sample frames */
     FAAD_LIB_DRC = 1u << 3,         /* Dynamic range control support is compiled in */
+    FAAD_LIB_DOWNMIX = 1u << 4,     /* downmix_mode is supported */
     FAAD_LIB_FLAG_MAX = 0x7fffffff
 };
 
 /*
  * Library-global facts, independent of any decoder instance. These reflect
- * build-time options (max-channels, decoder-sbr, decoder-ps, decoder-dab, decoder-drc) that the header
- * alone cannot report, so they are queried at runtime. Set out_info->struct_size to
+ * build-time options (max-channels, decoder-sbr, decoder-ps, decoder-dab, decoder-drc,
+ * decoder-downmix) that the header alone cannot report, so they are queried at runtime. Set out_info->struct_size to
  * sizeof(faad_library_info) before the call; the struct grows only by
  * appending fields. struct_size reports bytes populated. version/copyright
  * are static and library-owned; do not free them.
@@ -118,7 +119,7 @@ typedef struct faad_library_info {
     const char             *version;        /* library version string   (library-owned) */
     const char             *copyright;      /* library copyright string (library-owned) */
 
-    uint32_t                max_channels;   /* highest channel count this build decodes */
+    uint32_t                max_channels;   /* highest channel count this build outputs */
     uint32_t                flags;          /* FAAD_LIB_* */
 } faad_library_info;
 

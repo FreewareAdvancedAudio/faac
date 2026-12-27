@@ -218,8 +218,11 @@ static void six_channels(Bits *b, unsigned mask)
 }
 static void surround(void)
 {
+    faad_library_info lib = { .struct_size = sizeof lib };
+    CHECK(faad_get_library_info(&lib) == FAAD_OK);
+    unsigned modes = lib.flags & FAAD_LIB_DOWNMIX ? 3 : 1;
     for (unsigned point = 0; point < 3; point++)
-        for (unsigned mode = 0; mode < 3; mode++) {
+        for (unsigned mode = 0; mode < modes; mode++) {
             Bits b = {{0},0}, ref = {{0},0};
             six_channels(&b, 0);
             put(&b, 2, 3); put(&b, 9, 4); put(&b, point == 2, 1); put(&b, 2, 3);

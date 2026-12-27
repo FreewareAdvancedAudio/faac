@@ -255,8 +255,8 @@ int main(void)
             encode(&raw, FAAC_STREAM_RAW);
             FT_CHECK_INT(raw.asc[1] >> 3 & 0xf, 14);
             decode_and_check(&raw, FAAD_STREAM_RAW, 0, "RAW with the ASC");
-            check_top_downmix(&raw);
-            if ((enc.flags & FAAC_LIB_SBR) && (dec.flags & FAAD_LIB_SBR)) check_he_stereo_downmix();
+            if (dec.flags & FAAD_LIB_DOWNMIX) check_top_downmix(&raw);
+            if ((dec.flags & FAAD_LIB_DOWNMIX) && (enc.flags & FAAC_LIB_SBR) && (dec.flags & FAAD_LIB_SBR)) check_he_stereo_downmix();
             free(raw.data);
             continue;
         }

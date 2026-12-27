@@ -90,6 +90,19 @@ extern const SBRHuffEntry ps_huff_opd_df[PS_HUFF_OPD_DF_NSYMS];
 #define PS_HUFF_OPD_DT_NSYMS  8
 extern const SBRHuffEntry ps_huff_opd_dt[PS_HUFF_OPD_DT_NSYMS];
 
+/* The most channels a layout names. A build for fewer still plays such a stream
+ * if it is mixed down to what the build holds, see fold_channels(). */
+#define STREAM_CHANNELS 8
+#ifdef FAAD_DISABLE_DOWNMIX
+#define FAAD_FOLDS 0
+#define DOWNMIX_MODE(dec) ((void)(dec), FAAD_DOWNMIX_NONE)
+#else
+#define FAAD_FOLDS (MAX_CHANNELS < STREAM_CHANNELS)
+#define DOWNMIX_MODE(dec) ((dec)->config.downmix_mode)
+#endif
+/* Mono and stereo have one speaker order, so only surround needs a layout. */
+#define FAAD_LAYOUTS (MAX_CHANNELS >= 3 || FAAD_FOLDS)
+
 /* Channel capacity: the build's -Dmax-channels (config.h) when present. Every
  * per-channel buffer, including the SBR and PS state, scales with it. */
 #if (MAX_CHANNELS < 2 || defined(FAAD_DISABLE_SBR)) && !defined(FAAD_DISABLE_PS)
@@ -444,15 +457,32 @@ struct faad_layout {
     uint8_t n_el;               /* PCE only: elements bound to slots by tag */
     uint8_t frozen;             /* PCM has been emitted in this layout; a PCE no longer changes it */
     uint8_t el_key[8], el_slot[8];
-    uint8_t map[MAX_CHANNELS];  /* native index of each output channel */
+    uint8_t map[STREAM_CHANNELS]; /* native index of each output channel */
 };
+
+#if FAAD_FOLDS
+/* What mixing a stream element by element needs beyond the usual buffers. */
+struct faad_fold {
+    bool active;
+    uint8_t window; /* of the spectra in the sums, or FOLD_* */
+    uint8_t prev_shape[STREAM_CHANNELS];
+#if MAX_CHANNELS < 2
+    float spec[2][FRAME_LEN_LONG];
+#endif
+    float pcm[2 * FRAME_LEN_LONG]; /* one channel: IMDCT output and overlap, or SBR output */
+    bool sbr, mute;
+    uint8_t ch, nch, seq[2], shape[2]; /* the element whose SBR data may still follow */
+    uint32_t done; /* channels whose histories this frame advanced */
+    float gain; /* DRC gain at the end of the last frame with SBR */
+};
+#endif
 
 struct faad_decoder {
 #ifndef FAAD_DISABLE_DRC
     struct {
         bool present, ref_present, applied, boost;
         uint8_t ref, bands, top[16], ctl[16], sign[16];
-        bool excluded[MAX_CHANNELS];
+        uint8_t excluded; /* a bit per channel */
         float previous_norm, sbr_gain[MAX_CHANNELS];
     } drc;
 #endif
@@ -462,8 +492,11 @@ struct faad_decoder {
     size_t allocated_bytes, largest_allocation;
     bool format_known;
     bool pcm_emitted;
-#if MAX_CHANNELS >= 3
+#if FAAD_LAYOUTS
     struct faad_layout layout;
+#endif
+#if FAAD_FOLDS
+    struct faad_fold *fold; /* allocated by the first stream that needs it */
 #endif
     /* Parsing and synthesis may advance on rejected packets; only emitted PCM
      * may replace the output format that callers use. */
@@ -490,6 +523,10 @@ struct faad_decoder {
 #ifndef FAAD_DISABLE_SBR
     SBRChannel *sbr;
     SBRElement *sbr_el;
+#if FAAD_FOLDS
+    uint32_t sbr_channels; /* that sbr, sbr_el and fold_overlap hold */
+    float (*fold_overlap)[FRAME_LEN_LONG]; /* of each channel that SBR extends before the mix */
+#endif
 #endif
     bool sbr_present;
     bool sbr_seen; /* an SBR payload has appeared: frames without one still run at the SBR rate */
@@ -521,7 +558,21 @@ struct faad_decoder {
     float *pcm; /* core output, then SBR output in place */
 };
 
-#if MAX_CHANNELS >= 3
+/* Channels out of a downmix to mode, from channels in. */
+static inline uint32_t downmix_out_chs(enum faad_downmix_mode mode, uint32_t channels)
+{
+    uint32_t n = faac_popcount32((uint32_t)mode);
+    return mode != FAAD_DOWNMIX_NONE && channels > n ? n : channels;
+}
+
+/* True if this build can play a stream of that many channels. */
+static inline bool faad_stream_fits(const struct faad_decoder *dec, uint32_t channels)
+{
+    return channels <= MAX_CHANNELS
+        || (channels <= STREAM_CHANNELS && downmix_out_chs(DOWNMIX_MODE(dec), channels) <= MAX_CHANNELS);
+}
+
+#if FAAD_LAYOUTS
 void faad_layout_update(struct faad_decoder *dec);
 void faad_layout_infer(struct faad_decoder *dec, uint32_t seq);
 static inline void faad_layout_freeze(struct faad_decoder *dec) { dec->layout.frozen = 1; }
@@ -547,17 +598,23 @@ static inline uint32_t faad_layout_mask(const struct faad_decoder *dec, uint32_t
 static inline uint32_t faad_downmix_lfe_channel(const struct faad_decoder *dec, uint32_t num_chs)
 {
     if (dec->config.stream_format != FAAD_STREAM_RAW || !dec->asc_parsed
-        || dec->config.downmix_mode == FAAD_DOWNMIX_NONE
-        || (dec->config.downmix_mode & 8u) /* the target keeps the LFE */
-        || faac_popcount32((uint32_t)dec->config.downmix_mode) >= num_chs) /* nothing is mixed */
+        || DOWNMIX_MODE(dec) == FAAD_DOWNMIX_NONE
+        || (DOWNMIX_MODE(dec) & 8u) /* the target keeps the LFE */
+        || faac_popcount32((uint32_t)DOWNMIX_MODE(dec)) >= num_chs) /* nothing is mixed */
         return UINT32_MAX;
-#if MAX_CHANNELS >= 3
+#if FAAD_LAYOUTS
     if (dec->layout.n == num_chs && dec->layout.lfe != 0xff) return dec->layout.lfe;
-#else
-    (void)num_chs;
 #endif
     return UINT32_MAX;
 }
+
+/* True if the stream is mixed down element by element. */
+bool faad_folded(const struct faad_decoder *dec);
+#if FAAD_FOLDS
+#define SBR_CHANNELS(dec) ((dec)->sbr_channels)
+#else
+#define SBR_CHANNELS(dec) ((uint32_t)MAX_CHANNELS)
+#endif
 
 /* Core-rate QMF delay; public metadata converts it to output samples. */
 #define FAAD_SBR_CORE_DELAY 481u
@@ -582,8 +639,8 @@ void imdct_window(struct faad_decoder *dec, uint8_t sequence, uint8_t shape,
                   uint8_t previous_shape, float *overlap, float *spec, float *pcm);
 faad_status decode_dse(BitReader *bs);
 faad_status decode_ics(BitReader *bs, struct faad_decoder *dec, ICSInfo *ics, float *spec, bool common_window);
-faad_status decode_cpe(BitReader *bs, struct faad_decoder *dec, CPEInfo *cpe, uint32_t ch);
-faad_status decode_sce(BitReader *bs, struct faad_decoder *dec, ICSInfo *ics, uint32_t ch);
+faad_status decode_cpe(BitReader *bs, struct faad_decoder *dec, CPEInfo *cpe, float (*spec)[FRAME_LEN_LONG]);
+faad_status decode_sce(BitReader *bs, struct faad_decoder *dec, ICSInfo *ics, float *spec);
 
 void faad_init_global_tables(void);
 void sbr_init_tables(void);
@@ -594,6 +651,8 @@ void ps_frame_begin(struct faad_decoder *dec, int top);
 void ps_slot(struct faad_decoder *dec, int n, float X[64][2], float L[64][2], float R[64][2]);
 void init_ps_tables(void);
 void sbr_apply(struct faad_decoder *dec, uint32_t num_ch, float *pcm);
+/* Channel i of the element at SBR slot ch, in place in pcm. A muted channel plays out its history. */
+void sbr_apply_channel(struct faad_decoder *dec, uint32_t ch, uint32_t nch, uint32_t i, bool mute, float *pcm);
 #ifndef FAAD_DISABLE_SBR
 faad_status faad_ensure_sbr(struct faad_decoder *dec);
 #ifndef FAAD_DISABLE_PS

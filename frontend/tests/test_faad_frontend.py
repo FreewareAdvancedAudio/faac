@@ -15,7 +15,7 @@
 """Round-trip the faad frontend through faac: ADTS and MP4 input, WAV to a
 file and to stdout.
 
-Usage: test_faad_frontend.py <faac> <faad> <faam> <max-channels> <decoder-sbr> <decoder-drc> <encoder-sbr> <decoder-dab>
+Usage: test_faad_frontend.py <faac> <faad> <faam> <max-channels> <decoder-sbr> <decoder-drc> <encoder-sbr> <decoder-dab> <decoder-downmix>
 """
 
 import json
@@ -395,6 +395,10 @@ def main():
 
             def check_downmix_cli_shapes(path, channels, check_mono=True):
                 full_raw = raw_float(path)
+                if sys.argv[9] != "true":
+                    result = subprocess.run([faad, "-w", "--downmix", "stereo", path], capture_output=True)
+                    assert result.returncode != 0 and b"-Ddecoder-downmix=true" in result.stderr, result.stderr
+                    return
                 stereo_raw = raw_float(path, ("--downmix", "stereo"))
                 assert len(full_raw) % (4 * channels) == 0
                 frames = len(full_raw) // (4 * channels)

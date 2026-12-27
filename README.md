@@ -51,6 +51,7 @@ How the tests are organised, and how to run them on other architectures, is in
 | `const-tables` | false | Store the lookup tables of `libfaac` and `libfaad` as constant data instead of computing them at the first open: about 20 to 60 KB less static RAM per library for about 20 to 40 KB more flash |
 | `decoder` | true | Build `libfaad` and the `faad` frontend |
 | `decoder-dab` | true | Digital Audio Broadcasting (960/120 frame length) support in `libfaad` |
+| `decoder-downmix` | true | Downmixing in `libfaad` (`--downmix`), also of streams with more channels than `max-channels` |
 | `decoder-drc` | true | Dynamic range control support in `libfaad` |
 | `decoder-ps` | true | Parametric Stereo (HE-AAC v2) support in `libfaad`; needs `decoder-sbr` |
 | `decoder-sbr` | true | Spectral Band Replication (HE-AAC v1) support in `libfaad` |
@@ -60,7 +61,7 @@ How the tests are organised, and how to run them on other architectures, is in
 | `encoder-sbr` | true | Spectral Band Replication (HE-AAC v1) support in `libfaac`; false builds an LC-only encoder |
 | `frontend` | true | Build the command-line tools |
 | `frontend-static` | false | Link the frontend executables to the static libraries |
-| `max-channels` | 8 | Maximum number of channels (1-8) |
+| `max-channels` | 8 | Maximum number of channels (1-8). A lower limit saves RAM; `libfaad` can still mix wider streams down to it, see `decoder-downmix` |
 | `muxer` | true | Build the `faam` command-line tool (`libfaam` is always built) |
 | `muxer-chapters` | true | `libfaam`: writing, updating and reading chapters |
 | `muxer-fragmented` | true | `libfaam`: fragmented MP4 recording and demuxing |

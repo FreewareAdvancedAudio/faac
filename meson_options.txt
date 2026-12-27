@@ -111,6 +111,9 @@ option('stats',
 option('decoder-drc', type: 'boolean', value: true,
     description: 'Enable decoder dynamic range control')
 
+option('decoder-downmix', type: 'boolean', value: true,
+    description: 'Enable downmixing in libfaad, which also plays streams with more channels than max-channels')
+
 # The fuzz harnesses are always built and replay tests/fuzz/corpus as the
 # "fuzz" test suite. Name a libFuzzer-compatible engine here (for example
 # -fsanitize=fuzzer, or $LIB_FUZZING_ENGINE under OSS-Fuzz) to link it in place

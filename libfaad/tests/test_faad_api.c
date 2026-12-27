@@ -620,6 +620,11 @@ static void test_known_extensions(void)
 #else
     assert(!(library.flags & FAAD_LIB_DRC));
 #endif
+#ifndef FAAD_DISABLE_DOWNMIX
+    assert(library.flags & FAAD_LIB_DOWNMIX);
+#else
+    assert(!(library.flags & FAAD_LIB_DOWNMIX));
+#endif
     for (int parametric = 0; parametric < 2; parametric++) {
         faad_config cfg;
         faad_config_init(&cfg, sizeof(cfg));
@@ -677,6 +682,10 @@ static void test_ps_mono_downmix(void)
         cfg.downmix_mode = mode;
 
         faad_decoder *dec;
+        if (mode != FAAD_DOWNMIX_NONE && !(library.flags & FAAD_LIB_DOWNMIX)) {
+            assert(faad_decoder_open(&cfg, ps_asc, sizeof(ps_asc), &dec) == FAAD_ERR_UNSUPPORTED && !dec);
+            continue;
+        }
         assert(faad_decoder_open(&cfg, ps_asc, sizeof(ps_asc), &dec) == FAAD_OK);
         faad_stream_info info = { .struct_size = sizeof(info) };
         assert(faad_decoder_get_info(dec, &info) == FAAD_OK && (info.flags & FAAD_STREAM_FORMAT_KNOWN));
@@ -721,7 +730,7 @@ int main(void)
     /* Test downmix modes on 5.1 ASC */
     faad_library_info libinfo = { .struct_size = sizeof(libinfo) };
     assert(faad_get_library_info(&libinfo) == FAAD_OK);
-    if (libinfo.max_channels >= 6) {
+    if (libinfo.max_channels >= 6 && (libinfo.flags & FAAD_LIB_DOWNMIX)) {
         const uint8_t six_ch_asc[] = { 0x12, 0x30 }; /* AAC-LC, 44.1kHz, 5.1 */
         const enum faad_downmix_mode dm_modes[] = {
             FAAD_DOWNMIX_NONE,

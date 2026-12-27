@@ -84,6 +84,9 @@ or
 .BR --downmix=5.1 .
 Any other value is taken as the input file name.
 Has no effect when the input channel count is already less than or equal to the target downmix mode.
+Needs a decoder built with
+.B decoder-downmix=true
+(the default).
 .TP
 .BR -j ,\  --jump\ <\fIseconds\fP>
 Start decoding from the specified timestamp, in seconds. (Aliases:

@@ -121,7 +121,8 @@ if get_option('encoder') and get_option('decoder') and meson.can_run_host_binari
     endif
     if get_option('max-channels') >= 8
         test('test_e2e_faad_pce_layout', find_program('python3'),
-            args: [files('test_faad_pce_layout.py'), faac, faad], timeout: 120,
+            args: [files('test_faad_pce_layout.py'), faac, faad,
+                   get_option('decoder-downmix').to_string()], timeout: 120,
             priority: medium_test_priority)
     endif
     if get_option('max-channels') >= 2 and encoder_ps and get_option('decoder-sbr') and get_option('decoder-ps')
@@ -143,7 +144,7 @@ if get_option('muxer') and get_option('encoder') and get_option('decoder') and m
         args: [files('test_faad_frontend.py'), faac, faad, faam,
                get_option('max-channels').to_string(), get_option('decoder-sbr').to_string(),
                get_option('decoder-drc').to_string(), encoder_sbr.to_string(),
-               get_option('decoder-dab').to_string()], timeout: 120,
+               get_option('decoder-dab').to_string(), get_option('decoder-downmix').to_string()], timeout: 120,
         priority: long_test_priority)
     subdir('faad')
 

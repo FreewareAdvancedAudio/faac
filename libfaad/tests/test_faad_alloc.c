@@ -14,6 +14,7 @@
  */
 
 #include "faad_internal.h"
+#include "bitwriter.h"
 #undef NDEBUG
 #include <assert.h>
 #include <stdio.h>
@@ -124,8 +125,76 @@ static void test_coupling_allocation(void)
 }
 #endif
 
+#if FAAD_FOLDS && MAX_CHANNELS < 6
+static void put_silent_5_1(bitwriter *w)
+{
+    static const uint8_t elements[] = { ID_SCE, ID_CPE, ID_CPE, ID_LFE };
+    for (int i = 0; i < 4; i++) {
+        put(w, elements[i], 3);
+        put(w, i == 2, 4);
+        put(w, 0, elements[i] == ID_CPE ? 1 + 2 * 22 : 22);
+    }
+    put(w, ID_END, 3);
+}
+
+/* What mixing 5.1 down needs is there after open if the ASC tells of it, and
+ * after the first frame of ADTS. */
+static void test_fold_allocations(bool sbr)
+{
+    static const uint8_t lc_asc[] = { 0x11, 0xb0 }, he_asc[] = { 0x29, 0xb0, 0x08, 0x00 };
+    static float pcm[2 * FRAME_SAMPLES_MAX];
+    const uint8_t *asc = sbr ? he_asc : lc_asc;
+    uint32_t len = sbr ? sizeof(he_asc) : sizeof(lc_asc), used, written, flags;
+    faad_config cfg;
+    assert(faad_config_init(&cfg, sizeof(cfg)) == FAAD_OK);
+    cfg.stream_format = FAAD_STREAM_RAW;
+    cfg.downmix_mode = MAX_CHANNELS < 2 ? FAAD_DOWNMIX_MONO : FAAD_DOWNMIX_STEREO;
+    bitwriter w = { .bits = 0 };
+    put_silent_5_1(&w);
+    calls = live = total = largest = fail_at = 0;
+    faad_decoder *dec = NULL;
+    assert(faad_decoder_open(&cfg, asc, len, &dec) == FAAD_OK);
+    assert(dec->fold);
+    assert(dec->allocated_bytes == total && dec->largest_allocation == largest);
+    size_t allocs = calls;
+    for (int i = 0; i < 3; i++) {
+        assert(faad_decode_frame(dec, w.data, sizeof(w.data), &used, pcm, sizeof(pcm), &written, &flags) == FAAD_OK);
+        assert(written && !(flags & FAAD_FRAME_CONCEALED));
+    }
+    assert(calls == allocs);
+    assert(faad_decoder_close(&dec) == FAAD_OK && !live);
+    for (size_t failure = 1; failure <= allocs; failure++) {
+        calls = live = 0;
+        fail_at = failure;
+        assert(faad_decoder_open(&cfg, asc, len, &dec) == FAAD_ERR_NO_MEMORY);
+        assert(!dec && !live);
+    }
+
+    if (sbr) return;
+    cfg.stream_format = FAAD_STREAM_ADTS;
+    w.bits = 0;
+    put_adts_begin(&w, 6);
+    put_silent_5_1(&w);
+    len = put_adts_end(&w);
+    calls = live = total = largest = fail_at = 0;
+    assert(faad_decoder_open(&cfg, NULL, 0, &dec) == FAAD_OK);
+    fail_at = calls + 1;
+    assert(faad_decode_frame(dec, w.data, len, &used, pcm, sizeof(pcm), &written, &flags) == FAAD_ERR_NO_MEMORY);
+    fail_at = 0;
+    assert(faad_decode_frame(dec, w.data, len, &used, pcm, sizeof(pcm), &written, &flags) == FAAD_OK && written);
+    assert(dec->fold && dec->allocated_bytes == total);
+    assert(faad_decoder_close(&dec) == FAAD_OK && !live);
+}
+#endif
+
 int main(void)
 {
+#if FAAD_FOLDS && MAX_CHANNELS < 6
+    test_fold_allocations(false);
+#ifndef FAAD_DISABLE_SBR
+    test_fold_allocations(true);
+#endif
+#endif
 #if MAX_CHANNELS >= 3
     test_coupling_allocation();
 #endif

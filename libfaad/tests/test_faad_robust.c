@@ -489,7 +489,8 @@ static int run_stream_case(int t, const faad_library_info *lib, const faac_libra
     uint32_t len = encode(obj, channels, intact, sizeof(intact));
     if (len == 0) return fail("encode");
     if (test_pcm_formats(intact)) return 1;
-    if (channels == 6 && (test_downmix_history(intact, FAAD_DOWNMIX_STEREO)
+    bool downmix = lib->flags & FAAD_LIB_DOWNMIX;
+    if (downmix && channels == 6 && (test_downmix_history(intact, FAAD_DOWNMIX_STEREO)
         || test_downmix_history(intact, FAAD_DOWNMIX_MONO))) return 1;
     uint32_t frames_intact = 0;
     for (uint32_t i = 0; i + 7 <= len; ) {
@@ -502,7 +503,7 @@ static int run_stream_case(int t, const faad_library_info *lib, const faac_libra
     static const enum faad_output_format formats[] = {
         FAAD_OUTPUT_16BIT, FAAD_OUTPUT_24BIT, FAAD_OUTPUT_24IN32, FAAD_OUTPUT_FLOAT };
     for (int f = 0; f < 4; f++)
-        for (int d = 0; d < 3; d++)
+        for (int d = 0; d < (downmix ? 3 : 1); d++)
             for (int raw = 0; raw < 2; raw++)
             if (decode_bounded(intact, len, frames_intact, channels,
                 formats[f], (enum faad_downmix_mode)d, raw != 0)
@@ -521,7 +522,7 @@ static int run_stream_case(int t, const faad_library_info *lib, const faac_libra
 static int run_matrix_case(uint32_t channels, const faad_library_info *lib, const faac_library_info *enc)
 {
     static uint8_t intact[1 << 20];
-    if (channels > lib->max_channels || channels > enc->max_channels
+    if (channels > lib->max_channels || channels > enc->max_channels || !(lib->flags & FAAD_LIB_DOWNMIX)
         || (channels == 8 && (!(lib->flags & FAAD_LIB_SBR) || !(enc->flags & FAAC_LIB_SBR)))) return 0;
     enum faac_object_type obj = channels == 8 ? FAAC_OBJ_HE_AAC_V1 : FAAC_OBJ_LC;
     uint32_t len = encode(obj, channels, intact, sizeof(intact));

@@ -58,8 +58,8 @@ Compile every `libfaad/*.c` plus `common/fft.c`, `common/sbr_tables.c` and
 Windows DLL.
 
 An undefined `MAX_CHANNELS` is 8 (`-Dmax-channels`), and every feature is built unless
-you define `FAAD_DISABLE_SBR`, `FAAD_DISABLE_PS`, `FAAD_DISABLE_DAB` or
-`FAAD_DISABLE_DRC`, which is what the `decoder-*` options do. Check the
+you define `FAAD_DISABLE_SBR`, `FAAD_DISABLE_PS`, `FAAD_DISABLE_DAB`,
+`FAAD_DISABLE_DRC` or `FAAD_DISABLE_DOWNMIX`, which is what the `decoder-*` options do. Check the
 result with `faad_get_library_info()`. Define `FAAC_CONST_TABLES` for the
 `const-tables` option, which changes where the
 [tables](#allocation-and-memory) are stored.
@@ -73,10 +73,11 @@ result with `faad_get_library_info()`. Define `FAAC_CONST_TABLES` for the
 | HE-AAC v2 (SBR + PS) | `decoder-sbr` and `decoder-ps` (true); needs 2+ compiled channels | `flags & FAAD_LIB_PS` and `max_channels` | no PS stereo output |
 | DAB+ (960/120-sample frames) | `decoder-dab` (true) | `flags & FAAD_LIB_DAB` | 960-sample streams fail to open with `FAAD_ERR_UNSUPPORTED`; 1024-sample streams are unaffected |
 | Dynamic range control | `decoder-drc` (true) | `flags & FAAD_LIB_DRC` | DRC settings are accepted and ignored |
+| Downmix | `decoder-downmix` (true) | `flags & FAAD_LIB_DOWNMIX` | a `downmix_mode` other than `NONE` fails to open with `FAAD_ERR_UNSUPPORTED`, so streams above `max_channels` cannot be played |
 | ADTS | always built | select `FAAD_STREAM_ADTS` | one raw data block per ADTS frame |
 | RAW | always built | select `FAAD_STREAM_RAW` | needs a valid ASC at open and one complete access unit per call |
 | MP4/M4A | external demuxer | none | use [libfaam](libfaam.md#reading-mp4-for-the-faad-decoder) for the ASC and RAW access units |
-| Channels | `max-channels` (8), range 1-8 | `max_channels` | streams above the ceiling cannot be decoded; downmix does not raise it. Builds under 3 channels reject coupling channel elements (CCE) as unsupported |
+| Channels | `max-channels` (8), range 1-8 | `max_channels` | streams above the ceiling, up to 8 channels, open only with a `downmix_mode` that fits it. AAC-LC needs no buffers per channel for that, HE-AAC about 18 KB for each. DRC gains by band or for some channels are ignored, and a damaged frame fades out instead of being repeated. Builds under 3 channels reject coupling channel elements (CCE) as unsupported |
 | PCM output | always built | `faad_config.output_format` | signed 16-bit, packed 24-bit, 24-in-32, or 32-bit float |
 | ADIF, LATM, DRM, legacy profiles | unsupported | | see [Configuration fields](#configuration-fields) |
 
@@ -145,7 +146,7 @@ const char *faad_strerror(faad_status status);
 |---|---|---|
 | `stream_format` | `FAAD_STREAM_ADTS` | `ADTS`, or `RAW` (needs an ASC at open) |
 | `output_format` | `FAAD_OUTPUT_16BIT` | `16BIT`, `24BIT` (packed), `24IN32` or `FLOAT` |
-| `downmix_mode` | `FAAD_DOWNMIX_NONE` | `NONE` keeps the layout. Any other mode is the WAVE speaker mask of the target (`MONO` 0x4, `STEREO` 0x3, `3_0`, `4_0`, `5_0`, `5_1`, `5_0_SIDE`, `5_1_SIDE`) and mixes down to it. A stream with no more channels than the target is not mixed and keeps its own layout and `channel_mask`. A mask with an unknown speaker bit, or more than 8 speakers, is rejected at open |
+| `downmix_mode` | `FAAD_DOWNMIX_NONE` | `NONE` keeps the layout. Any other mode is the WAVE speaker mask of the target (`MONO` 0x4, `STEREO` 0x3, `3_0`, `4_0`, `5_0`, `5_1`, `5_0_SIDE`, `5_1_SIDE`) and mixes down to it. A stream above `max_channels` needs a mode that fits it. A stream with no more channels than the target is not mixed and keeps its own layout and `channel_mask`. A mask with an unknown speaker bit, or more than 8 speakers, is rejected at open |
 | `drc_cut`, `drc_boost` | 0 | DRC strength 0-127; 0 is off. See [Dynamic range control](#dynamic-range-control) |
 | `drc_target_level` | 0.0 | 0.0 is off, else -31.75 to -10.0 dBFS, snapped to 0.25 dB. See [Dynamic range control](#dynamic-range-control) |
 
@@ -297,7 +298,9 @@ does. Embedded builds can place the blocks in internal RAM, PSRAM or a pool.
 `faad_decoder_open()` allocates a small handle plus separate blocks for spectra,
 overlap, SBR channels, SBR working buffers and PCM staging. With explicit SBR or
 PS configuration the optional state is allocated at open; for ADTS it is allocated
-on first use when the bitstream signals it.
+on first use when the bitstream signals it. So is what a build for fewer channels
+than the stream needs to mix it down. ADTS that changes to more channels there can
+free its SBR blocks and allocate larger ones.
 
 Indicative figures from an arm64 build with default options except as listed; they
 are not guarantees:
@@ -309,6 +312,9 @@ are not guarantees:
 | 8 channels, SBR+PS (default) | 336 KB | 58 KB | 32 KB |
 
 - Totals exclude shared tables, input and your PCM buffer.
+- Mixing surround down in a 2-channel build takes about 8 KB more for AAC-LC, and
+  70 KB (5.1) to 110 KB (7.1) more for HE-AAC. Without such streams it costs only
+  code, about 5 KB, which `-Ddecoder-downmix=false` saves.
 - `-Ddecoder-dab=false` takes about 13 KB off the shared tables.
 - Writable tables are initialized at first open and stay in static storage; their
   placement depends on the linker configuration.
@@ -348,7 +354,8 @@ with `-DAllocMemory=pool_alloc -DFreeMemory=pool_free`.
 
 - Use one decoder at a time with this pool and serialize access.
 - Read `used` after open and after decoding streams that exercise SBR/PS, since
-  ADTS can allocate optional state on first use. Reserve room for it before
+  ADTS can allocate optional state on first use, and surround mixed down in a build
+  for fewer channels can replace it. Reserve room for it before
   decoding.
 - A bump allocator reclaims nothing, including blocks freed during a failed open.
   Reset only after close or a failed open, once no pool-backed instance remains.
@@ -574,7 +581,7 @@ libfaad3 directly.
 | `NeAACDecGetErrorMessage()` | `faad_strerror(status)` |
 | `NeAACDecPostSeekReset(handle, frame)` | `faad_decoder_flush(dec)`; no frame index |
 | `NeAACDecClose(handle)` | `faad_decoder_close(&dec)`; sets the handle to NULL |
-| `NeAACDecGetVersion()`, `NeAACDecGetCapabilities()` | `faad_get_library_info()`: `flags` carries `FAAD_LIB_SBR`, `_PS`, `_DAB`, `_DRC`. Use `FAAD_VERSION_STRING` / `FAAD_VERSION_HEX` instead of `FAAD2_VERSION` |
+| `NeAACDecGetVersion()`, `NeAACDecGetCapabilities()` | `faad_get_library_info()`: `flags` carries `FAAD_LIB_SBR`, `_PS`, `_DAB`, `_DRC`, `_DOWNMIX`. Use `FAAD_VERSION_STRING` / `FAAD_VERSION_HEX` instead of `FAAD2_VERSION` |
 | `NeAACDecAudioSpecificConfig()`, `mp4AudioSpecificConfig` | No standalone parser; pass the ASC to open. Detailed ASC syntax is the container layer's job |
 
 **PCM ownership.** `NeAACDecDecode()` returned library-owned PCM;

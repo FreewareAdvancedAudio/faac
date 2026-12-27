@@ -81,7 +81,7 @@ static const help_t help_processing[] = {
      "Level normalization moves the stream's program reference level (faac --drc-ref-level) to this level, so -16 plays a stream written with a reference of -23 about 7 dB louder. It does nothing for a stream without a reference level. 0 leaves it off."},
     {"-d, --downmix [mode]",
      "Downmix audio (mono/1, stereo/2, 3.0/3, 4.0/4/quad, 5.0/5, 5.1/6, default: mono)",
-     "Choose target output channels/layout. Without a mode, mono is selected. This affects decoded PCM, not ADTS extraction."},
+     "Choose target output channels/layout. Without a mode, mono is selected. This affects decoded PCM, not ADTS extraction. Needs a decoder built with decoder-downmix."},
     {"-j, --jump <seconds>",
      "Start decoding from specified timestamp.",
      "Applies to MP4 and ADTS input; the frames before the timestamp are decoded for synthesis history but not written. A timestamp past the end produces an empty output. Aliases: --seek, --start-time."},

@@ -62,6 +62,7 @@
 #define ps_read_data faad_ps_read_data
 #define ps_slot faad_ps_slot
 #define sbr_apply faad_sbr_apply
+#define sbr_apply_channel faad_sbr_apply_channel
 #define sbr_books faad_sbr_books
 #define sbr_decode_extension faad_sbr_decode_extension
 #define sbr_huff_decode faad_sbr_huff_decode

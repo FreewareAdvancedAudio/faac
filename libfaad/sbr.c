@@ -638,8 +638,6 @@ static bool sbr_read_noise(BitReader *bs, const SBRElement *el, SBRChannel *ch, 
 static faad_status sbr_read_extension(struct faad_decoder *dec, BitReader *bs, uint32_t ch0, uint32_t syntax_id, bool crc)
 {
     int nch = (syntax_id == ID_CPE) ? 2 : 1;
-    if (ch0 + nch > MAX_CHANNELS) return FAAD_ERR_INVALID_ARGUMENT;
-    if (faad_ensure_sbr(dec) != FAAD_OK) return FAAD_ERR_NO_MEMORY;
     SBRElement *el = &dec->sbr_el[ch0];
     bool reset_synthesis = false;
     if (crc) bits_skip(bs, 10); /* bs_sbr_crc_bits, not verified */
@@ -786,7 +784,7 @@ static faad_status sbr_read_extension(struct faad_decoder *dec, BitReader *bs, u
         while (bits_get_consumed(bs) + 7 < end) {
             uint32_t id = bits_get(bs, 2);
 #ifndef FAAD_DISABLE_PS
-            if (id == PS_EXTENSION_DATA) {
+            if (id == PS_EXTENSION_DATA && !faad_folded(dec)) {
                 uint32_t here = bits_get_consumed(bs);
                 if (faad_ensure_ps(dec) != FAAD_OK) return FAAD_ERR_NO_MEMORY;
                 ps_read_data(dec, bs, end > here ? end - here : 0);
@@ -821,8 +819,8 @@ static faad_status sbr_read_extension(struct faad_decoder *dec, BitReader *bs, u
 faad_status sbr_decode_extension(struct faad_decoder *dec, BitReader *bs, uint32_t ch0, uint32_t syntax_id, bool crc)
 {
     uint32_t nch = syntax_id == ID_CPE ? 2 : 1;
-    if (ch0 + nch > MAX_CHANNELS) return FAAD_ERR_INVALID_ARGUMENT;
     if (faad_ensure_sbr(dec) != FAAD_OK) return FAAD_ERR_NO_MEMORY;
+    if (ch0 + nch > SBR_CHANNELS(dec)) return FAAD_ERR_INVALID_ARGUMENT;
     SBRElement saved_el = dec->sbr_el[ch0];
     uint8_t saved_ch[2][offsetof(SBRChannel, bw_array)];
     for (uint32_t c = 0; c < nch; c++) memcpy(saved_ch[c], &dec->sbr[ch0 + c], sizeof(saved_ch[c]));
@@ -1345,6 +1343,23 @@ static void sbr_process_channel(const SBRElement *el, SBRChannel *ch, SBRScratch
 #endif
 }
 
+#if FAAD_FOLDS
+void sbr_apply_channel(struct faad_decoder *dec, uint32_t ch, uint32_t nch, uint32_t i, bool mute, float *pcm)
+{
+    SBRElement *el = &dec->sbr_el[ch];
+    SBRChannel *c = &dec->sbr[ch], *last = c + nch - 1;
+    float E[2][SBR_MAX_ENV][SBR_MAX_BANDS], Q[2][2][SBR_MAX_NQ];
+    float (*spec)[2] = (float (*)[2])dec->spec[0]; /* shared as in sbr_apply() */
+    bool have_hf = !mute && el->header_present && el->nch == nch && c->el_ch == ch && last->el_ch == ch
+        && c->have_frame && last->have_frame;
+    if (have_hf) sbr_dequant(el, c, nch == 2 ? last : NULL, E[0], Q[0], E[1], Q[1]);
+    c[i].unit_energy = 1.0f;
+    int slots = FRAME_IS_960(dec) ? 30 : 32;
+    sbr_process_channel(el, &c[i], &dec->sbr_scratch, pcm, E[i], Q[i], have_hf, slots, pcm, spec,
+                        (float (*)[SBR_T_HFGEN][2])(spec + 64), slots);
+}
+#endif
+
 #else /* FAAD_DISABLE_SBR */
 
 faad_status sbr_decode_extension(struct faad_decoder *dec, BitReader *bs, uint32_t ch0, uint32_t syntax_id, bool crc)
@@ -1475,7 +1490,7 @@ void sbr_apply(struct faad_decoder *dec, uint32_t num_ch, float *pcm)
 #endif
 
 #ifndef FAAD_DISABLE_PS
-        if (dec->ps_seen && num_ch == 1 && dec->config.downmix_mode != FAAD_DOWNMIX_MONO) {
+        if (dec->ps_seen && num_ch == 1 && DOWNMIX_MODE(dec) != FAAD_DOWNMIX_MONO) {
             SBRChannel *sch = &dec->sbr[0];
             sbr_prepare_channel(el, sch, sc, pcm_in, E0, Q0, have_hf, low_head, sbr_slots);
             dec->num_channels = 2;
