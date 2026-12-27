@@ -4,7 +4,8 @@ Unreleased
 	* faac and libfaac encode 5.1.2, with two top front speakers, to MP4.
 	  libfaad decodes it, where it refused such files
 	* libfaad reads the speaker heights that a program config element may hold.
-	  It swapped the front and top speakers of 5.1.2 signalled that way
+	  It swapped the front and top speakers of 5.1.2 signalled that way.
+	  faam keeps the heights when it muxes ADTS
 	* libfaad built for fewer channels than a stream has now plays it mixed
 	  down, where it refused the file. A stereo or mono build plays 5.1 and
 	  7.1 with --downmix, HE-AAC too. AAC-LC needs no buffers for every

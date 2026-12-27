@@ -122,7 +122,7 @@ def decoder_config(buf):
 
 
 def test_pce_comment(t, d):
-    """A long PCE comment in ADTS input (FFmpeg writes its version there) is left out of the config."""
+    """Of a PCE comment in ADTS input, the config keeps speaker heights but not text (FFmpeg writes its version)."""
     if MAX_CHANNELS < 4:
         print("note: PCE comment check skipped (max-channels below 4)")
         return
@@ -138,16 +138,19 @@ def test_pce_comment(t, d):
     data = bytearray(read(os.path.join(d, "quad.aac")))
     # 7-byte header, then ID_PCE and the quad PCE body in 6 bytes, then the empty comment.
     check(data[7] >> 5 == 5 and data[13] == 0, "quad ADTS opens with a PCE without a comment")
-    comment = b"Lavc61.19.101"
-    length = ((data[3] & 3) << 11 | data[4] << 3 | data[5] >> 5) + len(comment)
-    data[3] = data[3] & 0xFC | length >> 11
-    data[4] = length >> 3 & 0xFF
-    data[5] = (length & 7) << 5 | data[5] & 0x1F
-    data[13:14] = bytes([len(comment)]) + comment
-    with open(os.path.join(d, "quad_comment.aac"), "wb") as f:
-        f.write(data)
+    text = b"Lavc61.19.101"
+    heights = bytes([0xAC, 0x10, 0x43])  # a top front pair, and the CRC-8
+    for name, comment in (("quad_comment", text), ("quad_heights", heights + text)):
+        out = bytearray(data)
+        length = ((out[3] & 3) << 11 | out[4] << 3 | out[5] >> 5) + len(comment)
+        out[3] = out[3] & 0xFC | length >> 11
+        out[4] = length >> 3 & 0xFF
+        out[5] = (length & 7) << 5 | out[5] & 0x1F
+        out[13:14] = bytes([len(comment)]) + comment
+        with open(os.path.join(d, f"{name}.aac"), "wb") as f:
+            f.write(out)
     configs = []
-    for name in ("quad", "quad_comment"):
+    for name in ("quad", "quad_comment", "quad_heights"):
         r = t.faam_run(["-i", f"{name}.aac", "-o", f"{name}.m4a"], d)
         check(r.returncode == 0, f"{name}: mux")
         if r.returncode:
@@ -155,6 +158,8 @@ def test_pce_comment(t, d):
         configs.append(decoder_config(read(os.path.join(d, f"{name}.m4a"))))
     check(configs[0] is not None and configs[0] == configs[1],
           f"PCE comment does not change the decoder config: {configs}")
+    check(configs[2] == configs[0][:-1] + bytes([len(heights)]) + heights,
+          f"speaker heights stay in the decoder config, without the text: {configs}")
     r = t.run(t.faad, ["-o", "quad_comment.wav", "quad_comment.m4a"], d)
     check(r.returncode == 0, "quad_comment: decode")
     if r.returncode == 0:
