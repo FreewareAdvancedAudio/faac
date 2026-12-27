@@ -349,6 +349,7 @@ typedef struct {
     int16_t E_prev[SBR_MAX_BANDS];
     int16_t Q_prev[SBR_MAX_NQ];
     uint8_t freq_res_prev;
+    bool    lost;    /* a payload is missing since: E_prev is not what time deltas refer to */
     /* Synthesis history is committed only after a complete fill. */
     float   bw_array[SBR_MAX_NQ];
     float   unit_energy; /* the spec's unit energy, scaled with the envelope when DRC is applied */

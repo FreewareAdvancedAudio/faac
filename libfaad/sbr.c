@@ -582,6 +582,10 @@ static bool sbr_read_grid(BitReader *bs, SBRChannel *ch, int num_time_slots)
     return true;
 }
 
+/* Highest level in 1.5 dB steps. A full-scale square wave reaches 72. More comes
+ * from damage, and squares of it can overflow. */
+#define SBR_ENV_MAX 76
+
 static bool sbr_read_envelope(BitReader *bs, const SBRElement *el, SBRChannel *ch, bool balance)
 {
     /* 3.0 dB resolution: 5-bit start (6 for the balance channel); 1.5 dB: 7 (6). */
@@ -604,6 +608,7 @@ static bool sbr_read_envelope(BitReader *bs, const SBRElement *el, SBRChannel *c
         } else {
             /* Time deltas against the previous envelope, mapped across a
              * resolution change (§4.6.18.6.2). */
+            if (l == 0 && ch->lost) return false;
             const int16_t *prev = (l == 0) ? ch->E_prev : ch->E[l - 1];
             int r_prev = (l == 0) ? ch->freq_res_prev : ch->freq_res[l - 1];
             for (int k = 0; k < nb; k++) {
@@ -624,7 +629,7 @@ static bool sbr_read_envelope(BitReader *bs, const SBRElement *el, SBRChannel *c
             }
         }
         for (int k = 0; k < nb; k++) {
-            if (ch->E[l][k] < -128 || ch->E[l][k] > 256) return false;
+            if (ch->E[l][k] < -8 || (ch->amp_res ? 2 : 1) * ch->E[l][k] > SBR_ENV_MAX) return false;
         }
     }
     return true;
@@ -831,6 +836,7 @@ static faad_status sbr_read_extension(struct faad_decoder *dec, BitReader *bs, u
     for (int c = 0; c < nch; c++) {
         if (reset_synthesis || chs[c]->el_ch != ch0) sbr_reset_synthesis(chs[c]);
         chs[c]->have_frame = true;
+        chs[c]->lost = false;
         chs[c]->el_ch = (uint8_t)ch0;
     }
     dec->sbr_present = true;

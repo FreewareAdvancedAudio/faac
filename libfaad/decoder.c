@@ -1067,6 +1067,18 @@ static inline int32_t pcm_to_s24(float v)
     return (int32_t)lrintf(v);
 }
 
+#ifndef FAAD_DISABLE_SBR
+/* False for lines far beyond full scale (below 2^26), which only damage gives.
+ * SBR takes fourth powers, which overflow for such lines, and the smoothing in
+ * Parametric Stereo would never let go of the result. */
+static bool spectrum_plausible(const float *spec)
+{
+    int bad = 0;
+    for (int i = 0; i < FRAME_LEN_LONG; i++) bad |= !(fabsf(spec[i]) < 1073741824.0f); /* 2^30 */
+    return !bad;
+}
+#endif
+
 FAADAPI faad_status faad_decode_frame(faad_decoder *decoder,
                                       const uint8_t *in_buf, uint32_t in_bytes,
                                       uint32_t *bytes_consumed,
@@ -1321,7 +1333,10 @@ FAADAPI faad_status faad_decode_frame(faad_decoder *decoder,
                              * conceal it, and keep the half-read payload out of
                              * the envelope history. */
                             uint32_t nch = (last_elem_type == ID_CPE) ? 2 : 1;
-                            for (uint32_t c = ch0; c < ch0 + nch && c < MAX_CHANNELS; c++) decoder->sbr[c].have_frame = false;
+                            for (uint32_t c = ch0; c < ch0 + nch && c < MAX_CHANNELS; c++) {
+                                decoder->sbr[c].have_frame = false;
+                                decoder->sbr[c].lost = true;
+                            }
                             decoder->sbr_present = true;
                             degraded = true;
                         }
@@ -1382,6 +1397,10 @@ FAADAPI faad_status faad_decode_frame(faad_decoder *decoder,
 #if MAX_CHANNELS >= 3
     if (SLOTS_BY_TAG(decoder) && occupied != (1u << decoder->layout.n) - 1) decode_success = false;
 #endif
+#ifndef FAAD_DISABLE_SBR
+    for (uint32_t c = 0; decoder->sbr && decode_success && c < ch_idx; c++)
+        decode_success = spectrum_plausible(decoder->spec[c]);
+#endif
     if (decode_success && !faad_layout_frozen(decoder) && !decoder->asc.num_channels && !decoder->asc.pce.channels)
         faad_layout_infer(decoder, seq);
     /* A fixed RAW layout also fixes the lifetime output capacity. */
@@ -1417,6 +1436,9 @@ FAADAPI faad_status faad_decode_frame(faad_decoder *decoder,
         g_faadStats.errorConcealmentFrames++;
 #endif
         decoder->consecutive_errors++;
+#ifndef FAAD_DISABLE_SBR
+        for (uint32_t c = 0; decoder->sbr && c < MAX_CHANNELS; c++) decoder->sbr[c].lost = true;
+#endif
         float fade = 0.0f;
         if (decoder->consecutive_errors <= 5) {
             fade = powf(0.8f, (float)decoder->consecutive_errors);

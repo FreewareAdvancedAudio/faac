@@ -21,7 +21,8 @@
  *    2^(1/4), about 1.5 dB);
  *  - channel identity: a tone on one channel does not come out on the other;
  *  - silence decodes to silence;
- *  - HE-AAC v1: band-limited noise above the core's reach comes back through SBR.
+ *  - HE-AAC v1: band-limited noise above the core's reach comes back through SBR;
+ *  - HE-AAC: the sound is right again soon after damaged frames.
  * Both sides are this repository's code, so this shows the two agree with each other and
  * with the declared delays, not that either conforms to the standard. */
 #include <math.h>
@@ -44,6 +45,11 @@ typedef struct {
 
 /* Whether the decoder is told that SBR streams play at the core rate. */
 static bool downsampled;
+
+/* Packets [damage_from, damage_to) reach the decoder with these bits of the first
+ * two payload bytes set. */
+static uint32_t damage_from, damage_to;
+static uint8_t damage_bits[2];
 
 static decoded roundtrip(enum faac_object_type object, uint32_t rate, uint32_t channels, uint32_t bit_rate,
                          const int16_t *in, uint32_t frames)
@@ -91,9 +97,13 @@ static decoded roundtrip(enum faac_object_type object, uint32_t rate, uint32_t c
     size_t out_cap = (size_t)frames * 4 * channels * sizeof(int16_t) + 65536, out_len = 0;
     uint8_t *out = (uint8_t *)malloc(out_cap);
     FT_REQUIRE(out);
+    uint32_t index = 0;
     for (size_t pos = 0; pos < len;) {
         uint32_t used = 0, written = 0, flags = 0;
         uint32_t packet = ((uint32_t)(stream[pos + 3] & 3) << 11) | ((uint32_t)stream[pos + 4] << 3) | (stream[pos + 5] >> 5);
+        if (index >= damage_from && index < damage_to)
+            for (int i = 0; i < 2; i++) stream[pos + 7 + i] |= damage_bits[i];
+        index++;
         FT_REQUIRE(faad_decoder_get_info(dec, &si) == FAAD_OK);
         FT_REQUIRE(faad_decode_frame(dec, stream + pos + header, packet - header, &used, out + out_len,
                                      (uint32_t)(out_cap - out_len), &written, &flags) == FAAD_OK);
@@ -343,6 +353,61 @@ static void test_he_downsampled(void)
     free(in);
 }
 
+/* A lost frame leaves SBR without the levels the next frame's differ from. When
+ * the high band has gone quiet meanwhile, the old ones must not bring it back. */
+static void test_he_lost_frames(void)
+{
+    enum { RATE = 48000, FRAMES = RATE * 2, FRAME = 2048 };
+    int16_t *in = (int16_t *)malloc(sizeof(int16_t) * FRAMES * 2);
+    uint32_t seed = 1;
+    FT_REQUIRE(in);
+    for (uint32_t i = 0; i < FRAMES; i++) {
+        seed = seed * 1664525u + 1013904223u;
+        double noise = ((double)(seed >> 16) / 32768.0 - 1.0) * (i < FRAMES / 2 ? 8000.0 : 40.0);
+        in[2 * i] = in[2 * i + 1] = (int16_t)(noise + 4000.0 * sin(2.0 * M_PI * 440.0 * i / RATE));
+    }
+    decoded clean = roundtrip(FAAC_OBJ_HE_AAC_V1, RATE, 2, 24000, in, FRAMES);
+    memset(damage_bits, 0xff, sizeof(damage_bits)); /* an end element: no audio */
+    damage_from = FRAMES / 2 / FRAME - 1;
+    for (uint32_t lost = 5; lost < 13; lost++) {
+        damage_to = damage_from + lost;
+        decoded d = roundtrip(FAAC_OBJ_HE_AAC_V1, RATE, 2, 24000, in, FRAMES);
+        FT_REQUIRE(d.flags & FAAD_FRAME_CONCEALED);
+        FT_REQUIRE(d.frames == clean.frames);
+        size_t from = (size_t)(damage_to + 1) * FRAME;
+        double want = band_energy(clean.pcm, 2, 0, from, from + 4 * FRAME, 10500, 13500, RATE);
+        double got = band_energy(d.pcm, 2, 0, from, from + 4 * FRAME, 10500, 13500, RATE);
+        printf("  %u frames lost: high band %+.1f dB\n", (unsigned)lost, 10.0 * log10((got + 1.0) / (want + 1.0)));
+        FT_CHECK(got < want * 10.0 + 1.0);
+        free(d.pcm);
+    }
+    damage_to = 0;
+    free(clean.pcm);
+    free(in);
+}
+
+/* A core far beyond full scale is damage: it is concealed, not played. */
+static void test_he_damaged_core(void)
+{
+    enum { RATE = 48000, FRAMES = RATE };
+    const double hz[2] = { 1000.0, 1000.0 };
+    int16_t *in = tones(RATE, 1, FRAMES, hz, 8000.0);
+    damage_from = 10;
+    damage_to = 11;
+    damage_bits[0] = 0x01; /* the highest global_gain */
+    damage_bits[1] = 0xfe;
+    decoded d = roundtrip(FAAC_OBJ_HE_AAC_V1, RATE, 1, 24000, in, FRAMES);
+    damage_to = 0;
+    int peak = 0;
+    for (size_t i = 0; i < d.frames; i++)
+        if (abs(d.pcm[i]) > peak) peak = abs(d.pcm[i]);
+    printf("peak with a damaged core: %d\n", peak);
+    FT_CHECK(d.flags & FAAD_FRAME_CONCEALED);
+    FT_CHECK(peak < 16000);
+    free(d.pcm);
+    free(in);
+}
+
 int main(int argc, char **argv)
 {
     faac_library_info enc = { .struct_size = sizeof(enc) };
@@ -372,6 +437,10 @@ int main(int argc, char **argv)
         test_he_band();
     if (stereo && enc_sbr && (dec.flags & FAAD_LIB_SBR) && (all || strcmp(argv[1], "he-aac-downsampled") == 0))
         test_he_downsampled();
+    if (stereo && enc_sbr && (dec.flags & FAAD_LIB_SBR) && (all || strcmp(argv[1], "he-aac-lost-frames") == 0))
+        test_he_lost_frames();
+    if (enc_sbr && (dec.flags & FAAD_LIB_SBR) && (all || strcmp(argv[1], "he-aac-damaged-core") == 0))
+        test_he_damaged_core();
     if (ps && (all || strcmp(argv[1], "align-ps-48000") == 0))
         test_alignment_ps(48000, 16000, "PS 48k");
     if (ps && (all || strcmp(argv[1], "ps-tone-level-and-channels") == 0))
@@ -387,12 +456,14 @@ int main(int argc, char **argv)
         || strcmp(argv[1], "silence") == 0
         || strcmp(argv[1], "he-aac-band") == 0
         || strcmp(argv[1], "he-aac-downsampled") == 0
+        || strcmp(argv[1], "he-aac-lost-frames") == 0
+        || strcmp(argv[1], "he-aac-damaged-core") == 0
         || strcmp(argv[1], "align-ps-48000") == 0
         || strcmp(argv[1], "ps-tone-level-and-channels") == 0
         || strcmp(argv[1], "ps-silence") == 0)
         return ft_done();
 
 invalid_case:
-    fprintf(stderr, "usage: %s [all|align-lc-44100|align-lc-48000|align-he-48000|align-he-32000|tone-level-and-channels|silence|he-aac-band|align-ps-48000|ps-tone-level-and-channels|ps-silence]\n", argv[0]);
+    fprintf(stderr, "usage: %s [all|align-lc-44100|align-lc-48000|align-he-48000|align-he-32000|tone-level-and-channels|silence|he-aac-band|he-aac-downsampled|he-aac-lost-frames|he-aac-damaged-core|align-ps-48000|ps-tone-level-and-channels|ps-silence]\n", argv[0]);
     return 2;
 }
