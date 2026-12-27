@@ -55,6 +55,8 @@ typedef struct PsCarrier {
     double smoothL, smoothR, smoothCross;
 } PsCarrier;
 
+/* Mixes undelayed channels into the carrier, which may take the place of the left. The
+ * length is a multiple of 512; both channels are overwritten. */
 void PsSpectralDownmix(PsCarrier *, float *, float *, float *, int);
 void PsDownmix(float *, const float *, int);
 
@@ -92,8 +94,6 @@ int PsWrite(const PsFrame *, struct BitStream *, const PsRef *);
 bool PsConfigure(struct SBRInfo *, bool, unsigned long, int);
 /* Chooses the mix of a frame from its channels, PS_CARRIER_DELAY samples late. */
 void PsMeasureCarrier(struct SbrStereo *, float *[]);
-/* Puts the carrier in place of the left of the two undelayed channels. */
-void PsCommitCarrier(const struct SBRInfo *, float *[]);
 void PsAnalyze(struct SbrStereo *, PsFrame *);
 void PsNoteSilence(struct SbrStereo *, PsFrame *);
 void PsWriteExtension(struct SBRInfo *, const struct SbrFrameData *, struct BitStream *);
@@ -102,10 +102,6 @@ static inline bool PsConfigure(struct SBRInfo *sbr, bool active, unsigned long b
 {
     (void)sbr; (void)active; (void)bitrate; (void)rateLimited;
     return true;
-}
-static inline void PsCommitCarrier(const struct SBRInfo *sbr, float *channels[])
-{
-    (void)sbr; (void)channels;
 }
 static inline void PsWriteExtension(struct SBRInfo *sbr, const struct SbrFrameData *fd, struct BitStream *bs)
 {

@@ -435,50 +435,48 @@ static inline int ps_carrier_bin(float lr, float li, float rr, float ri, float *
     real = fallback ? lr : real;
     imag = fallback ? li : imag;
     mag2 = fallback ? lr * lr + li * li : mag2;
-    float gain = mag2 > 1e-30f ? sqrtf(target2) / sqrtf(mag2) : 0;
+    float gain = mag2 > 1e-30f ? sqrtf(target2 / mag2) : 0;
     *re = real * gain;
     *im = -imag * gain;
     return unreliable;
 }
 
-/* Returns false, with work undefined, when the packed transform is unreliable; the caller then
- * rebuilds work with separate transforms. */
+/* Half of a Hermitian spectrum of 512 bins. */
+typedef struct {
+    float re[257], im[257];
+} PsHalfSpectrum;
+
+/* Returns false, with out undefined, when the packed transform is unreliable; the caller then
+ * takes separate transforms. */
 static bool ps_carrier_spectrum(const float *__restrict lf, const float *__restrict rf,
-                                float *__restrict work, bool packed)
+                                PsHalfSpectrum *__restrict out, bool packed)
 {
     int unreliable = 0;
     if (!packed) {
-        for (int k = 0; k < 512; k++)
-            unreliable |= ps_carrier_bin(lf[k], lf[k + 512], rf[k], rf[k + 512], &work[k],
-                                         &work[k + 512], 0);
-        return true;
+        for (int k = 0; k <= 256; k++)
+            ps_carrier_bin(lf[k], lf[k + 512], rf[k], rf[k + 512], &out->re[k], &out->im[k], 0);
+    } else {
+        /* Bins 0 and 256 are their own mirrors: purely real and imaginary sums, no pairing. */
+        for (int k = 0; k <= 256; k += 256)
+            unreliable |= ps_carrier_bin(lf[k], 0.0f, lf[k + 512], 0.0f, &out->re[k], &out->im[k], 1);
+        /* The rest pair k with 512 - k. */
+        for (int k = 1; k < 256; k++) {
+            int m = 512 - k;
+            float lr = 0.5f * (lf[k] + lf[m]);
+            float li = 0.5f * (lf[k + 512] - lf[m + 512]);
+            float rr = 0.5f * (lf[k + 512] + lf[m + 512]);
+            float ri = 0.5f * (lf[m] - lf[k]);
+            unreliable |= ps_carrier_bin(lr, li, rr, ri, &out->re[k], &out->im[k], 1);
+        }
     }
-    /* Bins 0 and 256 are their own mirrors: purely real and imaginary sums, no pairing. */
-    for (int k = 0; k <= 256; k += 256)
-        unreliable |= ps_carrier_bin(lf[k], 0.0f, lf[k + 512], 0.0f, &work[k], &work[k + 512], 1);
-    /* The rest pair k with 512 - k, and the output spectrum is conjugate-symmetric. The bins go
-     * through scratch so each loop has a single store stream and vectorizes. */
-    float re[256], im[256];
-    for (int k = 1; k < 256; k++) {
-        int m = 512 - k;
-        float lr = 0.5f * (lf[k] + lf[m]);
-        float li = 0.5f * (lf[k + 512] - lf[m + 512]);
-        float rr = 0.5f * (lf[k + 512] + lf[m + 512]);
-        float ri = 0.5f * (lf[m] - lf[k]);
-        unreliable |= ps_carrier_bin(lr, li, rr, ri, &re[k], &im[k], 1);
-    }
-    memcpy(work + 1, re + 1, 255 * sizeof(float));
-    memcpy(work + 513, im + 1, 255 * sizeof(float));
-    for (int k = 1; k < 256; k++) {
-        work[512 - k] = re[k];
-        work[1024 - k] = -im[k];
-    }
+    out->im[0] = out->im[256] = 0.0f;
     return !unreliable;
 }
 
 /* The same from separate transforms, for channels that nearly cancel. Inputs hold
  * the previous hop and history the current one. */
-static void ps_carrier_apart(const PsCarrier *state, float *const inputs[2], float *lf, float *work)
+static void ps_carrier_apart(const PsCarrier *state, float *const inputs[2], float *lf, float *work,
+                             PsHalfSpectrum *out)
 {
     float rf[1024] = {0};
     float *spectra[2] = {lf, rf};
@@ -490,7 +488,21 @@ static void ps_carrier_apart(const PsCarrier *state, float *const inputs[2], flo
         memset(work + 512, 0, 512 * sizeof(float));
         fft(work, spectra[ch], FFT_LOGM_LONG);
     }
-    ps_carrier_spectrum(lf, rf, work, false);
+    ps_carrier_spectrum(lf, rf, out, false);
+}
+
+/* a + ib in full, whose transform is that of a in the real and that of b in the imaginary part. */
+static void ps_pack_spectra(const PsHalfSpectrum *__restrict a, const PsHalfSpectrum *__restrict b,
+                            float *__restrict work)
+{
+    for (int k = 0; k <= 256; k++) {
+        work[k] = a->re[k] - b->im[k];
+        work[k + 512] = a->im[k] + b->re[k];
+    }
+    for (int k = 1; k < 256; k++) {
+        work[512 - k] = a->re[k] + b->im[k];
+        work[1024 - k] = b->re[k] - a->im[k];
+    }
 }
 
 /* Window the last hop and the new one of a channel, then move both on by a hop. */
@@ -518,28 +530,43 @@ void PsSpectralDownmix(PsCarrier *state, float *left, float *right, float *carri
         }
         state->initialized = 1;
     }
-    for (int offset = 0; offset < n; offset += 256) {
-        float *inputs[2] = {left + offset, right + offset};
-        /* Pack two real channels into one complex transform. Conjugate
-         * symmetry separates their spectra without a second forward FFT. */
-        for (int ch = 0; ch < 2; ch++)
-            ps_carrier_input(work + ch * 512, inputs[ch], state->history[ch], state->window);
-        fft(work, lf, FFT_LOGM_LONG);
-        if (!ps_carrier_spectrum(lf, lf, work, true))
-            ps_carrier_apart(state, inputs, lf, work);
-        fft(work, lf, FFT_LOGM_LONG);
-        for (int i = 0; i < 256; i++) {
-            float w0 = state->window[i], w1 = state->window[i + 256];
-            lf[i] = (state->overlap[i] + lf[i] * (w0 / 512)) * state->invWindowPower[i];
-            state->overlap[i] = lf[i + 256] * (w1 / 512);
+    /* Two hops at a time share the transform back. */
+    for (int offset = 0; offset < n; offset += 512) {
+        /* With only the mix in time heard, the last hop has to leave its overlap behind. */
+        bool transform = !state->mixing || state->blend > 0 || offset + 512 == n;
+        PsHalfSpectrum half[2];
+        for (int hop = 0; hop < 2; hop++) {
+            float *inputs[2] = {left + offset + 256 * hop, right + offset + 256 * hop};
+            /* Pack two real channels into one complex transform. Conjugate
+             * symmetry separates their spectra without a second forward FFT. */
+            for (int ch = 0; ch < 2; ch++)
+                ps_carrier_input(work + ch * 512, inputs[ch], state->history[ch], state->window);
+            if (!transform)
+                continue;
+            fft(work, lf, FFT_LOGM_LONG);
+            if (!ps_carrier_spectrum(lf, lf, &half[hop], true))
+                ps_carrier_apart(state, inputs, lf, work, &half[hop]);
         }
-        if (state->mixing)
+        if (transform) {
+            ps_pack_spectra(&half[0], &half[1], work);
+            fft(work, lf, FFT_LOGM_LONG);
+        }
+        for (int hop = 0; hop < 2; hop++) {
+            const float *l = left + offset + 256 * hop, *r = right + offset + 256 * hop;
+            float *out = lf + 512 * hop;
             for (int i = 0; i < 256; i++) {
-                float original = state->gain * (state->weight * inputs[0][i] + (1 - state->weight) * inputs[1][i]);
-                lf[i] = state->blend * lf[i] + (1 - state->blend) * original;
+                float w0 = state->window[i], w1 = state->window[i + 256];
+                out[i] = (state->overlap[i] + out[i] * (w0 / 512)) * state->invWindowPower[i];
+                state->overlap[i] = out[i + 256] * (w1 / 512);
             }
-        /* Only now, as carrier may be left. */
-        memcpy(carrier + offset, lf, 256 * sizeof(float));
+            if (state->mixing)
+                for (int i = 0; i < 256; i++) {
+                    float original = state->gain * (state->weight * l[i] + (1 - state->weight) * r[i]);
+                    out[i] = state->blend * out[i] + (1 - state->blend) * original;
+                }
+            /* Only now, as carrier may be left. */
+            memcpy(carrier + offset + 256 * hop, out, 256 * sizeof(float));
+        }
     }
 }
 
@@ -684,12 +711,6 @@ void PsMeasureCarrier(SbrStereo *stereo, float *delayed[])
     state->mixing = state->blend < 1;
     if (state->mixing)
         state->gain = ps_downmix_gain(l, r, cross, &state->weight);
-}
-
-void PsCommitCarrier(const SBRInfo *sbr, float *channels[])
-{
-    float *output = channels[0];
-    PsSpectralDownmix(&sbr->stereo->carrier, output, channels[1], output, 2 * FRAME_LEN);
 }
 
 /* Keep dry runs and retries on the preceding access unit's reference. */

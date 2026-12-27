@@ -335,8 +335,13 @@ void SbrContextProcessFrame(SBRContext *sCtx, int numChannels, const bool *isLfe
 #endif
         SbrAnalyze(sCtx->signalAnalysis, analyzed, numChannels, isLfe, 2 * FRAME_LEN, sCtx->sbrInfo);
         SbrEncode(sCtx->sbrInfo, fullPtrs, numChannels, isLfe, 2 * FRAME_LEN, sCtx->signalAnalysis, fd);
+#if FAAC_ENCODER_PS
+        /* The core codes the carrier in place of the left channel. */
+        if (PsIsActive(sCtx->sbrInfo))
+            PsSpectralDownmix(&sCtx->sbrInfo->stereo->carrier, fullPtrs[0], fullPtrs[1],
+                              fullPtrs[0], 2 * FRAME_LEN);
+#endif
         /* Dual-rate decimation: produces the halved-rate core signal. */
-        if (PsIsActive(sCtx->sbrInfo)) PsCommitCarrier(sCtx->sbrInfo, fullPtrs);
         Resample(rs, 2 * FRAME_LEN);
     }
 }

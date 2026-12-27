@@ -397,8 +397,6 @@ static void test_carrier_blend(void)
 {
     enum { N = 2 * FRAME_LEN };
     static SbrStereo actual;
-    static SBRInfo info;
-    info.stereo = &actual;
     PsCarrier reference = {0};
     unsigned seed = 42;
     int pure_time = 0, pure_spectral = 0, mixed = 0;
@@ -417,11 +415,10 @@ static void test_carrier_blend(void)
             left[i] = ref_left[i] = l;
             right[i] = ref_right[i] = r;
         }
-        float *inputs[2] = {left, right};
         float *delayed[2] = {ref_left, ref_right};
         PsSpectralDownmix(&reference, ref_left, ref_right, expected, N);
         PsMeasureCarrier(&actual, delayed);
-        PsCommitCarrier(&info, inputs);
+        PsSpectralDownmix(&actual.carrier, left, right, left, N);
         assert(memcmp(right, ref_right, sizeof(right)) == 0);
         memcpy(original, ref_left, sizeof(original));
         PsDownmix(original, ref_right, N);
