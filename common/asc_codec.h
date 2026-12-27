@@ -75,9 +75,12 @@ typedef struct { const uint8_t *buf; uint32_t len_bits; uint32_t pos; } asc_bitr
 static inline uint32_t asc_br_get(asc_bitreader *br, uint32_t n)
 {
     uint32_t val = 0;
-    for (; n; n--, br->pos++) {
-        uint32_t bit = br->pos < br->len_bits ? (br->buf[br->pos >> 3] >> (7 - (br->pos & 7))) & 1 : 0;
-        val = (val << 1) | bit;
+    while (n) { /* what each byte has; zeros behind the end */
+        uint32_t left = 8 - (br->pos & 7), take = n < left ? n : left;
+        uint32_t byte = br->pos < br->len_bits ? br->buf[br->pos >> 3] : 0;
+        val = val << take | (byte >> (left - take) & ((1u << take) - 1));
+        br->pos += take;
+        n -= take;
     }
     return val;
 }
@@ -109,18 +112,17 @@ static inline uint8_t asc_parse_pce(asc_bitreader *br, AscPce *pce)
     memset(pce, 0, sizeof(*pce));
     uint32_t start = br->pos;
     if (start > UINT16_MAX || asc_br_remaining(br) < 34) return 0;
-    asc_br_get(br, 4);
-    pce->profile = (uint8_t)asc_br_get(br, 2);
-    pce->sr_index = (uint8_t)asc_br_get(br, 4);
-    uint32_t front = asc_br_get(br, 4);
-    uint32_t side = asc_br_get(br, 4);
-    uint32_t back = asc_br_get(br, 4);
-    uint32_t lfe = asc_br_get(br, 2);
-    uint32_t assoc = asc_br_get(br, 3);
-    uint32_t cc = asc_br_get(br, 4);
-    if (asc_br_get(br, 1)) asc_br_get(br, 4);
-    if (asc_br_get(br, 1)) asc_br_get(br, 4);
-    if (asc_br_get(br, 1)) asc_br_get(br, 3);
+    enum { TAG, PROFILE, RATE, FRONT, SIDE, BACK, LFE, ASSOC, CC, FIELDS };
+    static const uint8_t width[FIELDS] = { 4, 2, 4, 4, 4, 4, 2, 3, 4 };
+    static const uint8_t mixdown[3] = { 4, 4, 3 };
+    uint32_t field[FIELDS];
+    for (int i = 0; i < FIELDS; i++) field[i] = asc_br_get(br, width[i]);
+    for (int i = 0; i < 3; i++)
+        if (asc_br_get(br, 1)) br->pos += mixdown[i];
+    pce->profile = (uint8_t)field[PROFILE];
+    pce->sr_index = (uint8_t)field[RATE];
+    uint32_t front = field[FRONT], side = field[SIDE], back = field[BACK];
+    uint32_t lfe = field[LFE], assoc = field[ASSOC], cc = field[CC];
     uint32_t channels = lfe, elements = front + side + back;
     if (br->pos > br->len_bits || asc_br_remaining(br) < elements * 5 + lfe * 4 + assoc * 4 + cc * 5)
         return 0;
@@ -137,7 +139,7 @@ static inline uint8_t asc_parse_pce(asc_bitreader *br, AscPce *pce)
     }
     br->pos += assoc * 4 + cc * 5;
     pce->body_bits = (uint16_t)(br->pos - start);
-    asc_br_get(br, (8 - (br->pos & 7)) & 7);
+    br->pos = (br->pos + 7) & ~7u;
     if (asc_br_remaining(br) < 8) return 0;
     uint32_t comment_bits = asc_br_get(br, 8) * 8;
     if (asc_br_remaining(br) < comment_bits) return 0;

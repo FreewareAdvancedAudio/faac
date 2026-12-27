@@ -239,6 +239,18 @@ static int sbr_stop_band(uint32_t sr, int k0, int stop_freq)
     return k2 < 64 ? k2 : 64;
 }
 
+/* Widths of n bands in equal ratios from k0 to k1, narrow ones first */
+static void sbr_log_widths(uint8_t *width, int n, int k0, int k1)
+{
+    int edge = k0;
+    for (int i = 0; i < n; i++) {
+        int next = sbr_round(k0 * pow((double)k1 / k0, (i + 1.0) / n));
+        width[i] = (uint8_t)(next - edge);
+        edge = next;
+    }
+    qsort(width, n, 1, cmp_u8);
+}
+
 /* Master table for bs_freq_scale > 0: log-spaced bands, two regions above
  * a 2.2449 ratio, the upper one warped by alter_scale. */
 static int sbr_master_log(SBRElement *el, int k0, int k2)
@@ -251,9 +263,7 @@ static int sbr_master_log(SBRElement *el, int k0, int k2)
     int nb0 = 2 * sbr_round(bands * log2((double)k1 / k0) / 2.0);
     if (nb0 < 1 || nb0 > SBR_MAX_BANDS) return -1;
     uint8_t dk0[SBR_MAX_BANDS];
-    for (int i = 0; i < nb0; i++)
-        dk0[i] = (uint8_t)(sbr_round(k0 * pow((double)k1 / k0, (i + 1.0) / nb0)) - sbr_round(k0 * pow((double)k1 / k0, (double)i / nb0)));
-    qsort(dk0, nb0, 1, cmp_u8);
+    sbr_log_widths(dk0, nb0, k0, k1);
     if (dk0[0] == 0) return -1;
     el->f_master[0] = (uint8_t)k0;
     for (int i = 0; i < nb0; i++) el->f_master[i + 1] = (uint8_t)(el->f_master[i] + dk0[i]);
@@ -263,9 +273,7 @@ static int sbr_master_log(SBRElement *el, int k0, int k2)
         int nb1 = 2 * sbr_round(bands * log2((double)k2 / k1) / (2.0 * warp));
         if (nb1 < 1 || n + nb1 > SBR_MAX_BANDS) return -1;
         uint8_t dk1[SBR_MAX_BANDS];
-        for (int i = 0; i < nb1; i++)
-            dk1[i] = (uint8_t)(sbr_round(k1 * pow((double)k2 / k1, (i + 1.0) / nb1)) - sbr_round(k1 * pow((double)k2 / k1, (double)i / nb1)));
-        qsort(dk1, nb1, 1, cmp_u8);
+        sbr_log_widths(dk1, nb1, k1, k2);
         if (dk1[0] < dk0[nb0 - 1]) {
             int change = dk0[nb0 - 1] - dk1[0];
             int half = (dk1[nb1 - 1] - dk1[0]) / 2;

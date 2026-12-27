@@ -578,23 +578,28 @@ static void ps_init_band_maps(void)
     ps_build_band_map(ps_map_20_34, c20, 20, c34, 34);
 }
 
-/* Reads band j of the target layout from src, which has n_src bands of the
- * source layout (10, 20 or 34 bands, or the low 5, 11 or 17 of them). */
-static float ps_band_read(const float *src, int n_src, int src_layout, int dst_layout, int j)
+/* How the bands of one layout read those of another: the mean over a range, on
+ * the 20-band grid for 10 bands, which are two each there. NULL: band by band. */
+typedef struct {
+    const PSBandMap *map;
+    int shift;
+} PSRemap;
+
+static PSRemap ps_remap_from(int src_layout, int dst_layout)
 {
-    if (src_layout == dst_layout) return j < n_src ? src[j] : 0.0f;
-    if (src_layout == 10) {
-        if (dst_layout == 20) return (j >> 1) < n_src ? src[j >> 1] : 0.0f;
-        /* 10 -> 34 through the 20-band grid */
-        const PSBandMap *m = &ps_map_20_34[j];
-        float sum = 0.0f; int n = 0;
-        for (int i = m->first; i < m->first + m->count; i++)
-            if ((i >> 1) < n_src) { sum += src[i >> 1]; n++; }
-        return n ? sum / (float)n : 0.0f;
-    }
-    const PSBandMap *m = (src_layout == 34) ? &ps_map_34_20[j] : &ps_map_20_34[j];
-    float sum = 0.0f; int n = 0;
-    for (int i = m->first; i < m->first + m->count && i < n_src; i++) { sum += src[i]; n++; }
+    PSRemap r = { NULL, src_layout == 10 };
+    if (dst_layout == 34 && src_layout != 34) r.map = ps_map_20_34;
+    if (dst_layout == 20 && src_layout == 34) r.map = ps_map_34_20;
+    return r;
+}
+
+/* Band j from src, which has n_src bands of its layout, all or the low ones. */
+static float ps_band_read(const float *src, int n_src, PSRemap r, int j)
+{
+    int first = r.map ? r.map[j].first : j, count = r.map ? r.map[j].count : 1;
+    float sum = 0.0f;
+    int n = 0;
+    for (int i = first; i < first + count && i >> r.shift < n_src; i++, n++) sum += src[i >> r.shift];
     return n ? sum / (float)n : 0.0f;
 }
 
@@ -606,12 +611,12 @@ static void ps_remap(int8_t dst[PS_MAX_ENV][PS_NR_PAR], int8_t src[PS_MAX_ENV][P
 {
     int dst_layout = is34 ? 34 : 20;
     int n_dst = full ? dst_layout : ps_nr_ipdopd_bands[is34];
-    int src_layout = ps_layout_of(n_src);
+    PSRemap r = ps_remap_from(ps_layout_of(n_src), dst_layout);
     for (int e = 0; e < num_env; e++) {
         float v[PS_NR_PAR];
         for (int i = 0; i < n_src; i++) v[i] = (float)src[e][i];
         for (int j = 0; j < n_dst; j++) {
-            float x = ps_band_read(v, n_src, src_layout, dst_layout, j);
+            float x = ps_band_read(v, n_src, r, j);
             dst[e][j] = (int8_t)(x >= 0.0f ? (int)(x + 0.5f) : -(int)(0.5f - x));
         }
     }
@@ -622,8 +627,9 @@ static void ps_remap_values(float *p, bool to34)
 {
     float src[PS_NR_PAR];
     memcpy(src, p, sizeof(src));
-    int n = to34 ? 34 : 20;
-    for (int j = 0; j < n; j++) p[j] = ps_band_read(src, to34 ? 20 : 34, to34 ? 20 : 34, to34 ? 34 : 20, j);
+    int from = to34 ? 20 : 34, to = to34 ? 34 : 20;
+    PSRemap r = ps_remap_from(from, to);
+    for (int j = 0; j < to; j++) p[j] = ps_band_read(src, from, r, j);
 }
 
 /* Stereo processing (§8.6.4.7) */
