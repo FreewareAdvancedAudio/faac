@@ -65,9 +65,10 @@ endif
 
 libfaac = disabler()
 
+# The encoder has no DAB+ frames, which take transforms and tables of their own.
 common_args = {
     'include_directories' : ['..', '../include', common_inc],
-    'c_args' : c_args + ['-DCOMMON_PREFIX=faac_'],
+    'c_args' : c_args + ['-DCOMMON_PREFIX=faac_', '-DFAAD_DISABLE_DAB'],
     'dependencies' : [libm, encoder_codec_dep],
     'link_with' : quantize_simd_libs,
     'install' : true,

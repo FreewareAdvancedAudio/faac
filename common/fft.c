@@ -191,6 +191,7 @@ void fft(float * restrict x, float * restrict y, int logm)
                      y, y + n, y + n / 2, y + n + n / 2, 4 * B4);
 }
 
+#ifndef FAAD_DISABLE_DAB
 static inline void dft3(float r0, float i0, float r1, float i1, float r2, float i2,
                         float *or, float *oi)
 {
@@ -284,7 +285,6 @@ static inline void dft4(const float *ir, const float *ii, float *or, float *oi)
     or[3] = c_r - d_r; oi[3] = c_i - d_i;
 }
 
-#ifndef FAAD_DISABLE_DAB
 void fft60(float * restrict x, float * restrict y)
 {
     const float *xr = x, *xi = x + 60;
