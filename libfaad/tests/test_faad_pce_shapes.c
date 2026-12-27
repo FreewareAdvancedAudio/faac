@@ -33,24 +33,33 @@ typedef struct {
     element elements[4];
     uint8_t lfe_tag;
     uint32_t channels, mask;
+    uint8_t comment[5];               /* its length, then its bytes */
 } shape;
 
 static const shape shapes[] = {
-    { "5.0 back",  2, 0, 1, 0, { {0,0}, {1,0}, {1,1} },          0, 5, 0x037 },
-    { "5.1 back",  2, 0, 1, 1, { {0,0}, {1,0}, {1,1} },          0, 6, 0x03f },
-    { "5.0 side",  2, 1, 0, 0, { {0,0}, {1,0}, {1,1} },          0, 5, 0x607 },
-    { "5.1 side",  2, 1, 0, 1, { {0,0}, {1,0}, {1,1} },          0, 6, 0x60f },
-    { "7.0 side and back", 2, 1, 1, 0, { {0,0}, {1,0}, {1,1}, {1,2} }, 0, 7, 0x637 },
-    { "7.0 two back",      2, 0, 2, 0, { {0,0}, {1,0}, {1,2}, {1,1} }, 0, 7, 0x637 },
-    { "7.1 side and back", 2, 1, 1, 1, { {0,0}, {1,0}, {1,1}, {1,2} }, 0, 8, 0x63f },
-    { "7.1 two back",      2, 0, 2, 1, { {0,0}, {1,0}, {1,1}, {1,2} }, 0, 8, 0x63f },
-    { "6.1 back",  2, 0, 2, 1, { {0,0}, {1,0}, {1,1}, {0,1} },   0, 7, 0x13f },
-    { "6.1 without LFE",  2, 0, 2, 0, { {0,0}, {1,0}, {1,1}, {0,1} }, 0, 6, 0x137 },
+    { "5.0 back",  2, 0, 1, 0, { {0,0}, {1,0}, {1,1} },          0, 5, 0x037, { 0 } },
+    { "5.1 back",  2, 0, 1, 1, { {0,0}, {1,0}, {1,1} },          0, 6, 0x03f, { 0 } },
+    { "5.0 side",  2, 1, 0, 0, { {0,0}, {1,0}, {1,1} },          0, 5, 0x607, { 0 } },
+    { "5.1 side",  2, 1, 0, 1, { {0,0}, {1,0}, {1,1} },          0, 6, 0x60f, { 0 } },
+    { "7.0 side and back", 2, 1, 1, 0, { {0,0}, {1,0}, {1,1}, {1,2} }, 0, 7, 0x637, { 0 } },
+    { "7.0 two back",      2, 0, 2, 0, { {0,0}, {1,0}, {1,2}, {1,1} }, 0, 7, 0x637, { 0 } },
+    { "7.1 side and back", 2, 1, 1, 1, { {0,0}, {1,0}, {1,1}, {1,2} }, 0, 8, 0x63f, { 0 } },
+    { "7.1 two back",      2, 0, 2, 1, { {0,0}, {1,0}, {1,1}, {1,2} }, 0, 8, 0x63f, { 0 } },
+    { "6.1 back",  2, 0, 2, 1, { {0,0}, {1,0}, {1,1}, {0,1} },   0, 7, 0x13f, { 0 } },
+    { "6.1 without LFE",  2, 0, 2, 0, { {0,0}, {1,0}, {1,1}, {0,1} }, 0, 6, 0x137, { 0 } },
     /* Two front pairs are the inner FLC/FRC and the outer FL/FR (7.1 wide without its LFE). */
-    { "7.0 wide", 3, 0, 1, 0, { {0,0}, {1,0}, {1,1}, {1,2} }, 0, 7, 0x0f7 },
+    { "7.0 wide", 3, 0, 1, 0, { {0,0}, {1,0}, {1,1}, {1,2} }, 0, 7, 0x0f7, { 0 } },
     /* Shapes without a WAVE layout keep mask 0. */
-    { "duplicate pair tags", 2, 0, 2, 1, { {0,0}, {1,0}, {1,1}, {1,1} }, 0, 8, 0 },
-    { "three front pairs", 3, 0, 0, 0, { {1,0}, {1,1}, {1,2} }, 0, 6, 0 },
+    { "duplicate pair tags", 2, 0, 2, 1, { {0,0}, {1,0}, {1,1}, {1,1} }, 0, 8, 0, { 0 } },
+    { "three front pairs", 3, 0, 0, 0, { {1,0}, {1,1}, {1,2} }, 0, 6, 0, { 0 } },
+    /* The extension as the 7.1TopPCE streams of ISO/IEC 14496-26 have it. */
+    { "5.1.2 by height", 3, 0, 1, 1, { {0,0}, {1,0}, {1,2}, {1,1} }, 0, 8, 0x503f, { 3, 0xac, 0x04, 0x2f } },
+    { "5.1.2, more comment", 3, 0, 1, 1, { {0,0}, {1,0}, {1,2}, {1,1} }, 0, 8, 0x503f, { 4, 0xac, 0x04, 0x2f, 'x' } },
+    { "all at ear level", 3, 0, 1, 1, { {0,0}, {1,0}, {1,2}, {1,1} }, 0, 8, 0x0ff, { 3, 0xac, 0x00, 0x33 } },
+    /* Without a valid CRC, or cut short, it is only a comment. */
+    { "wrong height CRC", 3, 0, 1, 1, { {0,0}, {1,0}, {1,2}, {1,1} }, 0, 8, 0x0ff, { 3, 0xac, 0x04, 0x2e } },
+    { "no height CRC", 3, 0, 1, 1, { {0,0}, {1,0}, {1,2}, {1,1} }, 0, 8, 0x0ff, { 2, 0xac, 0x04 } },
+    { "top back pair", 2, 0, 2, 1, { {0,0}, {1,0}, {1,1}, {1,2} }, 0, 8, 0, { 3, 0xac, 0x01, 0x34 } },
 };
 
 static void check_shape(const shape *s)
@@ -77,7 +86,7 @@ static void check_shape(const shape *s)
     }
     for (uint32_t i = 0; i < s->lfe; i++) put(&w, s->lfe_tag, 4);
     while (w.bits % 8) put(&w, 0, 1);
-    put(&w, 0, 8);                    /* no comment */
+    for (uint32_t i = 0; i <= s->comment[0]; i++) put(&w, s->comment[i], 8);
 
     faad_config cfg;
     faad_decoder *dec = NULL;
@@ -142,7 +151,8 @@ static void put_pair(bitwriter *w, uint32_t tag)
     put_ics(w);
 }
 
-static void put_pce(bitwriter *w, uint32_t front, uint32_t side, uint32_t back, uint32_t lfe, const element *e)
+static void put_pce(bitwriter *w, uint32_t front, uint32_t side, uint32_t back, uint32_t lfe, const element *e,
+                    uint32_t heights)
 {
     put(w, 5, 3);                     /* ID_PCE */
     put(w, 0, 4);                     /* element_instance_tag */
@@ -161,7 +171,8 @@ static void put_pce(bitwriter *w, uint32_t front, uint32_t side, uint32_t back, 
     }
     for (uint32_t i = 0; i < lfe; i++) put(w, 0, 4);
     while (w->bits % 8) put(w, 0, 1);
-    put(w, 0, 8);                     /* no comment */
+    put(w, heights ? 3 : 0, 8);       /* comment: heights with their CRC, or none */
+    put(w, heights, heights ? 24 : 0);
 }
 
 /* 7.1 places elements by tag. Two front centres have no layout, so elements
@@ -169,13 +180,13 @@ static void put_pce(bitwriter *w, uint32_t front, uint32_t side, uint32_t back, 
 static void put_pce_by_tag(bitwriter *w)
 {
     static const element e[] = { {0,0}, {1,0}, {1,1}, {1,2} };
-    put_pce(w, 2, 1, 1, 1, e);
+    put_pce(w, 2, 1, 1, 1, e, 0);
 }
 
 static void put_pce_in_order(bitwriter *w)
 {
     static const element e[] = { {0,0}, {0,1} };
-    put_pce(w, 2, 0, 0, 0, e);
+    put_pce(w, 2, 0, 0, 0, e, 0);
 }
 
 enum { ID_MONO = 0, ID_SUB = 3 };
@@ -224,12 +235,12 @@ static void frame_too_many_elements(bitwriter *w)
 {
     static const element six[] = { {1,0}, {1,1}, {1,2}, {0,0} };
     static const element two[] = { {0,9}, {0,10} };
-    put_pce(w, 1, 1, 2, 1, six);
+    put_pce(w, 1, 1, 2, 1, six, 0);
     put_mono(w, ID_MONO, 0);
     put_mono(w, ID_SUB, 0);
     put_pce_in_order(w);
     for (uint32_t tag = 3; tag < 9; tag++) put_mono(w, ID_MONO, tag);
-    put_pce(w, 1, 0, 1, 0, two);
+    put_pce(w, 1, 0, 1, 0, two, 0);
     put_mono(w, ID_MONO, 9);
     put_mono(w, ID_MONO, 10);
     put_pce_in_order(w);
@@ -258,6 +269,35 @@ static void check_frame(const char *name, void (*body)(bitwriter *), int conceal
     faad_decoder_close(&dec);
 }
 
+/* Heights in the PCE of a frame, as in that of an ASC. */
+static void check_heights_in_frame(void)
+{
+    static const element e[] = { {0,0}, {1,0}, {1,2}, {1,1} };
+    static uint8_t pcm[2048 * 8 * sizeof(int16_t)];
+    bitwriter w = { .bits = 0 };
+    put_adts_begin(&w, 0);
+    put_pce(&w, 3, 0, 1, 1, e, 0xac042f);
+    put_mono(&w, ID_MONO, 0);
+    put_pair(&w, 0);
+    put_pair(&w, 1);
+    put_mono(&w, ID_SUB, 0);
+    put_pair(&w, 2);
+    put(&w, 7, 3);                    /* ID_END */
+    uint32_t len = put_adts_end(&w), used = 0, written = 0, flags = 0;
+
+    faad_config cfg;
+    faad_decoder *dec = NULL;
+    faad_stream_info info = { .struct_size = sizeof(info) };
+    FT_REQUIRE(faad_config_init(&cfg, sizeof(cfg)) == FAAD_OK);
+    FT_REQUIRE(faad_decoder_open(&cfg, NULL, 0, &dec) == FAAD_OK);
+    FT_REQUIRE(faad_decode_frame(dec, w.data, len, &used, pcm, sizeof(pcm), &written, &flags) == FAAD_OK);
+    FT_CHECK(!(flags & FAAD_FRAME_CONCEALED));
+    FT_REQUIRE(faad_decoder_get_info(dec, &info) == FAAD_OK);
+    FT_CHECK_INT(info.channels, 8);
+    FT_CHECK_INT(info.channel_mask, 0x503f);
+    faad_decoder_close(&dec);
+}
+
 int main(void)
 {
     faad_library_info lib = { .struct_size = sizeof(lib) };
@@ -268,6 +308,7 @@ int main(void)
     check_channel_config(11, 7, 0x13f); /* 6.1 */
     check_channel_config(12, 8, 0x63f); /* 7.1 side/back */
     check_channel_config(14, 8, 0x503f); /* 5.1.2 */
+    check_heights_in_frame();
     check_frame("valid 7.1", frame_valid, 0);
     check_frame("too many channels", frame_too_many_channels, 1);
     check_frame("pair on a taken slot", frame_pair_on_taken_slot, 1);

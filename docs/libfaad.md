@@ -439,7 +439,7 @@ names its speakers by `channelConfiguration`, or by a program config element (PC
 | 7.0 | PCE | FL FR FC BL BR SL SR | `0x637` |
 | 7.1 | configuration 12, PCE | FL FR FC LFE BL BR SL SR | `0x63F` |
 | 7.1 wide | configuration 7 | FL FR FC LFE BL BR FLC FRC | `0xFF` |
-| 5.1.2 | configuration 14 | FL FR FC LFE BL BR TFL TFR | `0x503F` |
+| 5.1.2 | configuration 14, PCE with heights | FL FR FC LFE BL BR TFL TFR | `0x503F` |
 | Unplaceable | PCE | element order | `0` |
 
 - **Configurations 11, 12 and 14** do not fit an ADTS header. They need
@@ -449,7 +449,8 @@ names its speakers by `channelConfiguration`, or by a program config element (PC
 - **Configuration 7** is 7.1 wide. Side/back 7.1 that an encoder wrote as 7 cannot
   be told from it.
 - **Unplaceable** is a PCE with duplicate tags or speakers, more than two front
-  pairs, or a single side channel.
+  pairs, a single side channel, or raised or lowered speakers other than one top
+  front pair.
 - **Downmix:** the top pair goes into the front pair.
 - **Back to the encoder:** libfaac takes every order with a mask except 7.1 wide,
   and mono and stereo; see its [channel order](libfaac.md#channel-order).

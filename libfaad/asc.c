@@ -35,6 +35,13 @@ static bool parse_sbr_rate(AudioSpecificConfig *asc, uint32_t rate, uint32_t out
     return asc->sbr_downsampled || output_rate == 2 * rate;
 }
 
+bool parse_pce(asc_bitreader *br, AscPce *pce)
+{
+    if (!asc_parse_pce(br, pce)) return false;
+    asc_pce_heights(br->buf, pce);
+    return true;
+}
+
 /* The shared ASC helper accepts zero-filled truncated syntax for container
  * probing; decoder initialization must not, so it is parsed here instead. */
 static faad_status parse_asc(const uint8_t *buf, uint32_t len, AudioSpecificConfig *asc, bool *frame_length)
@@ -65,7 +72,7 @@ static faad_status parse_asc(const uint8_t *buf, uint32_t len, AudioSpecificConf
     if (!channels) {
         /* Validate the ASC's PCE profile and sampling index; channel elements
          * are mapped from its tags during packet decoding. */
-        if (!asc_parse_pce(&br, &asc->pce)) return FAAD_ERR_INVALID_ARGUMENT;
+        if (!parse_pce(&br, &asc->pce)) return FAAD_ERR_INVALID_ARGUMENT;
         if (asc->pce.profile != 1 || asc->pce.sr_index >= 12) return FAAD_ERR_UNSUPPORTED;
         if (asc->pce.channels > STREAM_CHANNELS) return FAAD_ERR_UNSUPPORTED;
     }

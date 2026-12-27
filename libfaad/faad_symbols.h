@@ -41,6 +41,7 @@
 #define decode_sce faad_decode_sce
 #define decode_spectral_data faad_decode_spectral_data
 #define get_sr_index faad_get_sr_index
+#define parse_pce faad_parse_pce
 #define imdct_and_window faad_imdct_and_window
 #define init_dequant_tables faad_init_dequant_tables
 #define init_huffman_luts faad_init_huffman_luts

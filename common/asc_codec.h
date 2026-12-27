@@ -44,8 +44,10 @@ static inline int asc_codec_sr_idx(uint32_t rate)
 }
 
 /* The audio elements of a PCE in list order (front, side, back, LFE), each
- * as category << 5 | is_cpe << 4 | tag. Only the first eight are kept. */
-enum asc_pce_category { ASC_PCE_FRONT, ASC_PCE_SIDE, ASC_PCE_BACK, ASC_PCE_LFE };
+ * as category << 5 | is_cpe << 4 | tag. Only the first eight are kept. The
+ * last two categories come from asc_pce_heights(): a top front pair, and
+ * elements at heights that have no place in our layouts. */
+enum asc_pce_category { ASC_PCE_FRONT, ASC_PCE_SIDE, ASC_PCE_BACK, ASC_PCE_LFE, ASC_PCE_TOP, ASC_PCE_OTHER_HEIGHT };
 typedef struct {
     uint8_t channels;
     uint8_t profile, sr_index;
@@ -148,6 +150,30 @@ static inline uint8_t asc_parse_pce(asc_bitreader *br, AscPce *pce)
     pce->comment_bytes = (uint8_t)(comment_bits / 8);
     pce->channels = (uint8_t)channels;
     return pce->channels;
+}
+
+/* Applies the height extension that a PCE may hold in its comment: 0xAC, two bits
+ * for each front, side and back element (0 is ear level, 1 top, 2 bottom), and a
+ * CRC-8 over both, which tells it from a comment that starts alike. buf is what
+ * the PCE was parsed from. */
+static inline void asc_pce_heights(const uint8_t *buf, AscPce *pce)
+{
+    const uint8_t *ext = buf + ((pce->pos + pce->body_bits + 7u) >> 3) + 1;
+    uint32_t n = 0, crc = 0xff;
+    while (n < pce->n_el && pce->el[n] >> 5 != ASC_PCE_LFE) n++;
+    uint32_t len = 1 + (n + 3) / 4;
+    if (pce->comment_bytes <= len || ext[0] != 0xac) return;
+    for (uint32_t i = 0; i < len * 8; i++) {
+        crc = crc << 1 ^ (uint32_t)(ext[i >> 3] >> (7 - (i & 7)) & 1) << 8;
+        if (crc & 0x100) crc ^= 0x107;
+    }
+    if (crc != ext[len]) return;
+    for (uint32_t i = 0; i < n; i++) {
+        uint32_t height = ext[1 + i / 4] >> (6 - i % 4 * 2) & 3;
+        if (!height) continue;
+        bool top_front = height == 1 && pce->el[i] >> 4 == (ASC_PCE_FRONT << 1 | 1);
+        pce->el[i] = (uint8_t)((top_front ? ASC_PCE_TOP : ASC_PCE_OTHER_HEIGHT) << 5 | (pce->el[i] & 0x1f));
+    }
 }
 
 /*

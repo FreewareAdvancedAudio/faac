@@ -87,7 +87,7 @@ faad_status decode_pce(BitReader *bs, struct faad_decoder *dec)
     uint32_t start = bits_get_consumed(bs);
     asc_bitreader br = { bs->buffer, bs->len * 8, start };
     AscPce pce;
-    if (!asc_parse_pce(&br, &pce))
+    if (!parse_pce(&br, &pce))
         return FAAD_ERR_DECODE_FAILED;
     bits_skip(bs, br.pos - start);
     if (!faad_stream_fits(dec, pce.channels))

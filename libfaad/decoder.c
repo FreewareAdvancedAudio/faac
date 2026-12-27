@@ -93,8 +93,6 @@ enum speaker {
 
 #if FAAD_LAYOUTS
 #define EL(cat, cpe) (uint8_t)((cat) << 5 | (cpe) << 4)
-/* Top front, a category after those a PCE has. */
-#define EL_TOP (ASC_PCE_LFE + 1)
 /* Table 1.19: each channel_configuration as the element list a PCE would give.
  * Configuration 7 is 7.1 wide: centre, the two front pairs from the centre
  * outward, then the surrounds. Apple, FDK and the specification read it so; the
@@ -117,7 +115,7 @@ static const uint8_t config_elements[CFG_COUNT][6] = {
     [CFG_7_1_SIDE_BACK] = { EL(ASC_PCE_FRONT, 0), EL(ASC_PCE_FRONT, 1), EL(ASC_PCE_SIDE, 1), EL(ASC_PCE_BACK, 1),
                   EL(ASC_PCE_LFE, 0) },
     [CFG_5_1_2] = { EL(ASC_PCE_FRONT, 0), EL(ASC_PCE_FRONT, 1), EL(ASC_PCE_BACK, 1), EL(ASC_PCE_LFE, 0),
-                  EL(EL_TOP, 1) },
+                  EL(ASC_PCE_TOP, 1) },
 };
 
 /* Gives each element its speakers (a WAVE mask bit per channel) and orders
@@ -126,8 +124,8 @@ static const uint8_t config_elements[CFG_COUNT][6] = {
  * pairs without a side pair read as side then back, as 7.1 does. */
 static void layout_build(struct faad_decoder *dec, const uint8_t *el, uint32_t n, bool by_tag)
 {
-    static const uint16_t speakers[5][2] = { { SPK_FC, SPK_FRONT }, { 0, SPK_SIDE }, { SPK_BC, SPK_BACK },
-                                              { SPK_LFE, 0 }, { 0, SPK_TOP } };
+    static const uint16_t speakers[6][2] = { { SPK_FC, SPK_FRONT }, { 0, SPK_SIDE }, { SPK_BC, SPK_BACK },
+                                              { SPK_LFE, 0 }, { 0, SPK_TOP }, { 0, 0 } };
     struct faad_layout *L = &dec->layout;
     uint16_t spk[STREAM_CHANNELS];
     uint32_t mask = 0, ch = 0, front_pairs = 0;
