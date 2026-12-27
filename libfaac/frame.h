@@ -93,6 +93,7 @@ typedef struct faacEncStruct {
 
     /* Built once after configuration at open. Inline storage keeps the ASC
      * pointer stable until close without a separate allocation. */
+    uint8_t drm;
     uint8_t asc[14];                 /* a USAC stream has its own */
 #if MAX_CHANNELS >= 4
     uint8_t channelConfig;           /* channelConfiguration in the ASC and ADTS header; 0 with a PCE */
@@ -143,6 +144,7 @@ int faacEncApplyConfig(faacEncStruct* hEncoder);
  * needs two FRAME_LENs of input to emit one frame at the full rate; LC needs one. */
 static inline unsigned int faacFrameSamples(const faacEncStruct *hEncoder)
 {
+    if (hEncoder->drm) return 960;
     return (IsSBR(hEncoder->config.aacObjectType)) ? 2 * FRAME_LEN : FRAME_LEN;
 }
 

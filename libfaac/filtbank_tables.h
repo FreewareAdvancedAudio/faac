@@ -25,7 +25,7 @@
 #include "util.h"
 
 /* Sine windows, ISO/IEC 13818-7 4.6.4, and the MDCT pre/post-twiddles
- * cos/sin(freq*(i+1/8)) for both block sizes, short slice first. Built once
+ * cos/sin(freq*(i+1/8)) for AAC and DRM block sizes, short slice first. Built once
  * per process in double, rounded to float when stored, and shared read-only
  * by every handle. Unlike a recurrence, a twiddle table lets the MDCT loops
  * vectorize. The two long slopes sit in one array indexed by ics_info
@@ -35,6 +35,9 @@
 
 #include "kbd_long.h"
 
+#define DRM_SINE(i) (float)CT_SIN(CT_PI * ((i) + 0.5) / 1920)
+#define DRM_COS_MDCT(i) (fftfloat)CT_COSQ(((i) + 0.125) / 480)
+#define DRM_SIN_MDCT(i) (fftfloat)CT_SINQ(((i) + 0.125) / 480)
 #define SINE_LONG(i) (float)CT_SIN(CT_PI * ((i) + 0.5) / (2 * BLOCK_LEN_LONG))
 #define SINE_SHORT(i) (float)CT_SIN(CT_PI * ((i) + 0.5) / (2 * BLOCK_LEN_SHORT))
 #define MDCT_COS_SHORT(i) (fftfloat)CT_COSQ(((i) + 0.125) / (1 << FFT_LOGM_SHORT))
@@ -46,18 +49,24 @@ static const float window_long[2][BLOCK_LEN_LONG] = {
     [SINE_WINDOW] = { CT_REP1024(SINE_LONG, 0) },
     [KBD_WINDOW] = { KBD_LONG_WINDOW }
 };
+static const float drm_window[960] = {
+    CT_REP512(DRM_SINE, 0), CT_REP256(DRM_SINE, 512), CT_REP128(DRM_SINE, 768), CT_REP64(DRM_SINE, 896)
+};
 static const float sin_window_short[BLOCK_LEN_SHORT] = { CT_REP128(SINE_SHORT, 0) };
-static const fftfloat mdct_cos[FFT_TBL_LEN] = { CT_REP64(MDCT_COS_SHORT, 0), CT_REP512(MDCT_COS_LONG, 0) };
-static const fftfloat mdct_sin[FFT_TBL_LEN] = { CT_REP64(MDCT_SIN_SHORT, 0), CT_REP512(MDCT_SIN_LONG, 0) };
+static const fftfloat mdct_cos[FFT_TBL_LEN + 480] = { CT_REP64(MDCT_COS_SHORT, 0), CT_REP512(MDCT_COS_LONG, 0),
+    CT_REP256(DRM_COS_MDCT, 0), CT_REP128(DRM_COS_MDCT, 256), CT_REP64(DRM_COS_MDCT, 384), CT_REP32(DRM_COS_MDCT, 448) };
+static const fftfloat mdct_sin[FFT_TBL_LEN + 480] = { CT_REP64(MDCT_SIN_SHORT, 0), CT_REP512(MDCT_SIN_LONG, 0),
+    CT_REP256(DRM_SIN_MDCT, 0), CT_REP128(DRM_SIN_MDCT, 256), CT_REP64(DRM_SIN_MDCT, 384), CT_REP32(DRM_SIN_MDCT, 448) };
 
 static void build_filtbank_tables(void) {}
 
 #else
 
 static float window_long[2][BLOCK_LEN_LONG];
+static float drm_window[960];
 static float sin_window_short[BLOCK_LEN_SHORT];
-static fftfloat mdct_cos[FFT_TBL_LEN];
-static fftfloat mdct_sin[FFT_TBL_LEN];
+static fftfloat mdct_cos[FFT_TBL_LEN + 480];
+static fftfloat mdct_sin[FFT_TBL_LEN + 480];
 
 /* Kaiser-Bessel-derived window, alpha 4, rising half, ISO/IEC 14496-3
  * 4.6.11.3.2: the cumulative Kaiser kernel, normalized, under a square root.
@@ -95,6 +104,9 @@ static void build_filtbank_tables(void)
      * than one each. */
     static const struct { float *dst; short n; unsigned char eighths; bool cosine; } waves[] = {
         { window_long[SINE_WINDOW], BLOCK_LEN_LONG, 4, false },
+        { drm_window, 960, 4, false },
+        { mdct_cos + FFT_TBL_LEN, 480, 1, true },
+        { mdct_sin + FFT_TBL_LEN, 480, 1, false },
         { sin_window_short, BLOCK_LEN_SHORT, 4, false },
         { mdct_cos + FFT_TBL_OFFSET(FFT_LOGM_SHORT), 1 << FFT_LOGM_SHORT, 1, true },
         { mdct_sin + FFT_TBL_OFFSET(FFT_LOGM_SHORT), 1 << FFT_LOGM_SHORT, 1, false },

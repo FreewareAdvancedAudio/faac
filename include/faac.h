@@ -137,10 +137,15 @@ enum faac_shortctl_mode {
     FAAC_SHORTCTL_MAX = 0x7fffffff
 };
 
+/* Digital Radio Mondiale. LC core at 12 or 24 kHz, one or two channels.
+ * Uses long windows without PNS. The application assembles superframes
+ * from the individual CRC-prefixed frames returned by the encoder. */
+#define FAAC_HAS_DRM 1
 enum faac_stream_format {
     FAAC_STREAM_RAW  = 0,            /* raw AAC frames (needs out-of-band ASC) */
     FAAC_STREAM_ADTS = 1,            /* self-framing MPEG-4 ADTS                */
     FAAC_STREAM_ADTS_MPEG2 = 2,      /* self-framing MPEG-2 ADTS; HE-AAC resolves to MPEG-4 */
+    FAAC_STREAM_DRM  = 3,
     FAAC_STREAM_MAX  = 0x7fffffff
 };
 
@@ -300,7 +305,7 @@ typedef struct faac_params {
 typedef struct faac_encoder_info {
     uint32_t                struct_size;      /* set by caller to sizeof(faac_encoder_info) */
 
-    uint32_t                frame_samples;    /* samples/channel per full frame (1024 LC, 2048 HE) */
+    uint32_t                frame_samples;    /* samples/channel per full frame (960 DRM, 1024 LC, 2048 HE) */
     uint32_t                max_output_bytes; /* upper bound on one encode() call's output          */
     enum faac_object_type   object_type;      /* concrete type in effect (AUTO resolved)            */
     enum faac_stream_format stream_format;    /* resolved format (HE-AAC forces MPEG-4)              */
@@ -351,6 +356,7 @@ enum faac_library_flag {
     FAAC_LIB_PS  = 1u << 1,         /* HE-AAC v2 (Parametric Stereo) is compiled in */
     FAAC_LIB_DRC = 1u << 2,         /* Dynamic Range Control for AAC is compiled in */
     FAAC_LIB_USAC = 1u << 3,        /* USAC (xHE-AAC) is compiled in */
+    FAAC_LIB_DRM = 1u << 4,         /* Digital Radio Mondiale AAC */
     FAAC_LIB_FLAG_MAX = 0x7fffffff
 };
 
@@ -413,7 +419,8 @@ FAACAPI faac_status faac_encoder_get_info(const faac_encoder *encoder, faac_enco
 
 /*
  * Return the AudioSpecificConfig (a.k.a. decoder-specific info) for this
- * encoder via *buf / *len. The buffer is library-owned and valid until the
+ * encoder via *buf / *len. DRM returns the two SDC type 9 audio bytes.
+ * The buffer is library-owned and valid until the
  * encoder is closed; do NOT free it. Returns FAAC_ERR_UNSUPPORTED for
  * configurations that have no ASC (e.g. MPEG-2).
  */

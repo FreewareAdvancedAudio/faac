@@ -74,10 +74,10 @@ endif
 
 libfaac = disabler()
 
-# The encoder has no DAB+ frames, which take transforms and tables of their own.
+# DRM uses the same 480-point transform as DAB+.
 common_args = {
     'include_directories' : ['..', '../include', common_inc],
-    'c_args' : c_args + ['-DCOMMON_PREFIX=faac_', '-DFAAD_DISABLE_DAB']
+    'c_args' : c_args + ['-DCOMMON_PREFIX=faac_']
               + (encoder_usac ? [] : ['-DFAAD_DISABLE_USAC']),
     'dependencies' : [libm] + encoder_codec_dep,
     'link_with' : quantize_simd_libs,

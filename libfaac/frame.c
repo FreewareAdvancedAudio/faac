@@ -20,6 +20,7 @@
 #include <math.h>
 
 #include "frame.h"
+#include "sfb_tables.h"
 #include "ps.h"
 #include "coder.h"
 #include "channels.h"
@@ -153,6 +154,11 @@ int faacEncGetDecoderSpecificInfo(faacEncHandle hpEncoder, unsigned char *buf)
 
     if (hEncoder == NULL || buf == NULL)
         return -1;
+    if (hEncoder->drm) {
+        buf[0] = (hEncoder->sampleRate == 12000 ? 1 : 3) | (hEncoder->numChannels == 2 ? 16 : 0);
+        buf[1] = 0;
+        return 2;
+    }
     if (hEncoder->config.mpegVersion == MPEG2)
         return -2; /* not supported */
 
@@ -283,11 +289,10 @@ int faacEncApplyConfig(faacEncStruct* hEncoder)
                 hEncoder->audioFIFO[channel][buf + i] = samples + i * FRAME_LEN;
         }
 
-    /* MaxBitrate() is already per channel, and its frame is FRAME_LEN samples
-     * at the core rate -- so the clamp has to follow the HE-AAC resolution
-     * above, which halves that rate. Parametric Stereo fits both channels into
-     * the frame of one. */
-    unsigned int maxBitrate = MaxBitrate(hEncoder->sampleRate);
+    /* Clamp at the resolved core rate and transform length. Parametric
+     * Stereo fits both input channels into a single coded channel. */
+    unsigned coreSamples = hEncoder->drm ? 960 : FRAME_LEN;
+    unsigned int maxBitrate = MaxBitrate(hEncoder->sampleRate, coreSamples);
     if (IsPS(config->aacObjectType))
         maxBitrate /= 2;
     if (config->bitRate > maxBitrate)
@@ -415,6 +420,15 @@ int faacEncApplyConfig(faacEncStruct* hEncoder)
               &hEncoder->aacquantCfg,
               hEncoder->sfbOffsetShort,
               hEncoder->sfbOffsetLong);
+    if (hEncoder->drm) {
+        unsigned idx = hEncoder->sampleRateIdx;
+        int n = num_sfbs_960[idx];
+        for (int i = 0; i <= n; ++i)
+            hEncoder->sfbOffsetLong[i] = sfb_offsets_960[idx][i];
+        hEncoder->aacquantCfg.max_cbl = min(n, hEncoder->aacquantCfg.max_cbl);
+        for (unsigned c = 0; c < hEncoder->numChannels; ++c)
+            hEncoder->coderInfo[c].tnsInfo.tnsNumSwbLong = n;
+    }
 
     {
         const int *sfbOffset[2] = { hEncoder->sfbOffsetLong, hEncoder->sfbOffsetShort };
@@ -454,7 +468,8 @@ int faacEncApplyConfig(faacEncStruct* hEncoder)
     RateControlReset(&hEncoder->rc,
                      CoreChannels(hEncoder->config.aacObjectType, hEncoder->numChannels),
                      CoreBitrate(hEncoder->config.aacObjectType, hEncoder->config.bitRate),
-                     hEncoder->sampleRate, hEncoder->config.rateControl == RATE_CBR);
+                     hEncoder->sampleRate, coreSamples,
+                     hEncoder->config.rateControl == RATE_CBR);
 #if FAAC_ENCODER_USAC
     if (hEncoder->usac) {
         /* Its frame sizes swing with every change of block type; the gentler
@@ -1131,7 +1146,7 @@ static int encodeFrame(faacEncStruct *hEncoder, int flushing, unsigned char *out
          * sampleRate is the halved core rate, which is what makes FRAME_LEN
          * cover the right span of output samples. */
         unsigned long long userPeakBits = (unsigned long long)hEncoder->config.maxBitRate
-            * FRAME_LEN / hEncoder->sampleRate;
+            * (hEncoder->drm ? 960 : FRAME_LEN) / hEncoder->sampleRate;
         if (userPeakBits < peakBits)
             peakBits = userPeakBits;
     }

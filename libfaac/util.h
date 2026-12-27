@@ -68,7 +68,7 @@ static inline float fast_log2(float x)
 #endif
 
 int GetSRIndex(unsigned int sampleRate);
-unsigned int MaxBitrate(unsigned long sampleRate);
+unsigned int MaxBitrate(unsigned long sampleRate, unsigned frameSamples);
 
 #ifdef __cplusplus
 }

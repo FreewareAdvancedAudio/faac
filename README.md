@@ -10,6 +10,30 @@ FAAC is an LGPL-licensed, dependency-free AAC encoder and decoder suite with a r
 - **Embedded-ready:** No external dependencies; compile-time feature gating keeps binaries small.
 - **Libraries:** `libfaac` (encoder), `libfaad` (decoder), `libfaar` (resampler), `libfaam` (MP4 muxer/demuxer).
 
+## Digital Radio Mondiale (DRM) AAC
+
+The library APIs operate on one audio frame at a time. The application handles
+the DRM superframe, frame borders, text and unequal error protection. Each
+codec packet starts with the frame's CRC byte followed by the AAC payload.
+
+* For reception, check `FAAD_LIB_DRM`, set `FAAD_STREAM_DRM` in `faad_config`
+  and pass the two audio parameter bytes of SDC entity type 9 to
+  `faad_decoder_open`. The 960/120 transform requires `decoder-dab=true`.
+  HE-AAC and HE-AAC v2 also require the corresponding SBR and PS features.
+  Query the output format with `faad_decoder_get_info`. A bad core CRC
+  fails decoding. A damaged SBR extension can yield core audio with
+  `FAAD_FRAME_DEGRADED`.
+* For transmission, check `FAAC_LIB_DRM` and set `FAAC_STREAM_DRM` in
+  `faac_params`. Use a 12000 or 24000 Hz sample rate and one or two channels.
+  The encoder uses the LC core with long windows, 960 samples per channel,
+  and no PNS, SBR or PS. The bit budget includes the CRC. Set
+  `peak_bit_rate` to cap each frame. In this mode `faac_encoder_asc` returns
+  the two SDC audio bytes. Set any service-specific text flag when muxing.
+
+Run `meson test -C build test_unit_faad_drm test_integration_drm_roundtrip`
+with the default codec features to check independent frame vectors and a
+complete encode/decode cycle at both rates.
+
 ## Command-line Tools
 
 - **`faac`**: Encodes WAV/PCM to AAC (ADTS or MP4/M4A) with automatic gapless metadata injection.

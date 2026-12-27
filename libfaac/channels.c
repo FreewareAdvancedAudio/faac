@@ -15,6 +15,7 @@
 
 #include "channels.h"
 #include "huff2.h"
+#include "drm_aac.h"
 #include "frame.h"
 #include "sbr.h"
 #include <string.h>
@@ -131,23 +132,9 @@ static int WriteICSInfo(BitStream *bs, CoderInfo *coder)
     return bits;
 }
 
-static int WriteICS(BitStream *bs, CoderInfo *coder, bool commonWindow)
+static int WriteTns(BitStream *bs, TnsInfo *tns)
 {
-    PutBit(bs, coder->global_gain, LEN_GLOB_GAIN);
-    int bits = LEN_GLOB_GAIN;
-
-    if (!commonWindow) bits += WriteICSInfo(bs, coder);
-
-    bits += writebooks(coder, bs);
-    bits += writesf(coder, bs);
-
-    PutBit(bs, 0, LEN_PULSE_PRES);
-    bits += LEN_PULSE_PRES;
-
-    TnsInfo *tns = &coder->tnsInfo;
-    PutBit(bs, tns->tnsDataPresent, LEN_TNS_PRES);
-    bits += LEN_TNS_PRES;
-
+    int bits = 0;
     /* TNS is long-only (see tns.c): tnsDataPresent is never set for
      * ONLY_SHORT_WINDOW, so there's exactly one window's worth of TNS data
      * to write, always at the long-window field widths. */
@@ -182,13 +169,161 @@ static int WriteICS(BitStream *bs, CoderInfo *coder, bool commonWindow)
         }
     }
 
+    return bits;
+}
+
+/* Each escape suffix is stored separately by the regular Huffman writer.
+ * Join it to its pair before reordering, since the sign and escape bits
+ * participate in the same HCR segment as the pair. */
+typedef struct {
+    uint64_t bits;
+    uint8_t len, book;
+} DrmCode;
+
+typedef struct {
+    DrmCode words[480];
+    unsigned count, length, longest;
+} DrmSpectrum;
+
+static int DrmCollect(DrmSpectrum *sp, const CoderInfo *ci)
+{
+    int first[MAX_SCFAC_BANDS + 1], pos = 0;
+    sp->count = sp->length = sp->longest = 0;
+    for (int b = 0; b < ci->sfbn; ++b) {
+        int book = ci->book[b];
+        first[b] = pos;
+        if (!book || book == HCB_INTENSITY || book == HCB_INTENSITY2) continue;
+        if (book < 1 || book > HCB_ESC) return -1;
+        int size = book < 5 ? 4 : 2;
+        for (int line = ci->sfb_offset[b]; line < ci->sfb_offset[b+1]; line += size) {
+            if (pos >= ci->datacnt) return -1;
+            ++pos;
+            while (pos < ci->datacnt && (ci->s[pos] & HUFF_CONTINUATION)) ++pos;
+        }
+    }
+    if (pos != ci->datacnt) return -1;
+    first[ci->sfbn] = pos;
+    for (unsigned pass = 0; pass < sizeof(drm_order); ++pass) {
+        for (int b = 0; b < ci->sfbn; ++b) {
+            unsigned cb = ci->book[b];
+            if (!drm_match(drm_order[pass], cb)) continue;
+            for (int i = first[b]; i < first[b+1]; ) {
+                uint64_t bits = 0;
+                unsigned len = 0;
+                do {
+                    uint32_t piece = ci->s[i++];
+                    unsigned n = (piece & ~HUFF_CONTINUATION) >> 24;
+                    bits = (bits << n) | (piece & 0xffffff);
+                    len += n;
+                } while (i < first[b+1] && (ci->s[i] & HUFF_CONTINUATION));
+                if (!len || len > drm_max_bits[cb] || sp->count >= 480) return -1;
+                sp->words[sp->count++] = (DrmCode){bits, len, cb};
+                sp->length += len;
+                if (len > sp->longest) sp->longest = len;
+            }
+        }
+    }
+    return 0;
+}
+
+static int DrmPack(DrmSpectrum *sp, BitStream *bs)
+{
+    DrmSegment seg[480];
+    unsigned ns = 0, pos = 0;
+    if (!sp->count) return 0;
+    if (bs->currentBit + sp->length > bs->size * 8) return -1;
+    while (ns < sp->count) {
+        unsigned width = drm_max_bits[sp->words[ns].book];
+        if (width > sp->longest) width = sp->longest;
+        if (pos + width > sp->length) break;
+        seg[ns++] = (DrmSegment){pos, pos + width};
+        pos += width;
+    }
+    if (!ns) return -1;
+    seg[ns-1].hi = sp->length;
+
+    /* Primary codewords start at the left of each segment. Subsequent
+     * sets alternate ends and rotate unfinished words to the next segment. */
+    for (unsigned first = 0, set = 0; first < sp->count; first += ns, ++set) {
+        unsigned size = sp->count-first < ns ? sp->count-first : ns;
+        unsigned pending = size;
+        for (unsigned trial = 0; pending && trial < ns; ++trial) {
+            for (unsigned i = 0; i < size; ++i) {
+                DrmSegment *s = &seg[(i+trial)%ns];
+                DrmCode *w = &sp->words[first+i];
+                if (!w->len) continue;
+                while (w->len && s->lo < s->hi) {
+                    unsigned dst = bs->currentBit + ((set & 1) ? --s->hi : s->lo++);
+                    bs->data[dst/8] |= ((w->bits >> --w->len) & 1) << (7-dst%8);
+                }
+                if (!w->len) --pending;
+            }
+        }
+        if (pending) return -1;
+    }
+    bs->currentBit += sp->length;
+    return 0;
+}
+
+static int WriteDrmFrame(CoderInfo *ci, AACElement *el, unsigned channels, BitStream *bs)
+{
+    DrmSpectrum sp[2];
+    for (unsigned c = 0; c < channels; ++c)
+        if (DrmCollect(&sp[c], &ci[c]) < 0) return -1;
+
+    PutBit(bs, 0, 8); /* CRC */
+    PutBit(bs, 0, 4); /* reserved, long window, sine */
+    PutBit(bs, ci->sfbn, 6);
+    if (channels == 2) {
+        bool ms = el->common_window && MsMaskPresent(el, ci->sfbn);
+        PutBit(bs, ms, 2);
+        if (ms)
+            for (int i = 0; i < ci->sfbn; ++i)
+                PutBit(bs, !!(el->msInfo.flags[i] & BAND_MS), 1);
+    }
+    for (unsigned c = 0; c < channels; ++c) {
+        PutBit(bs, ci[c].tnsInfo.tnsDataPresent, 1);
+        PutBit(bs, 0, 1); /* LTP */
+        PutBit(bs, ci[c].global_gain, 8);
+        writebooks(&ci[c], bs, 1);
+        writesf(&ci[c], bs);
+        PutBit(bs, sp[c].length, 14);
+        PutBit(bs, sp[c].longest, 6);
+    }
+    for (unsigned c = 0; c < channels; ++c)
+        WriteTns(bs, &ci[c].tnsInfo);
+    bs->data[0] = drm_crc8(bs->data + 1, bs->currentBit - 8);
+    for (unsigned c = 0; c < channels; ++c)
+        if (DrmPack(&sp[c], bs) < 0) return -1;
+    return (int)bs->currentBit;
+}
+
+static int WriteICS(BitStream *bs, CoderInfo *coder, bool commonWindow)
+{
+    PutBit(bs, coder->global_gain, LEN_GLOB_GAIN);
+    int bits = LEN_GLOB_GAIN;
+
+    if (!commonWindow) bits += WriteICSInfo(bs, coder);
+
+    bits += writebooks(coder, bs, 0);
+    bits += writesf(coder, bs);
+
+    PutBit(bs, 0, LEN_PULSE_PRES);
+    bits += LEN_PULSE_PRES;
+
+    TnsInfo *tns = &coder->tnsInfo;
+    PutBit(bs, tns->tnsDataPresent, LEN_TNS_PRES);
+    bits += LEN_TNS_PRES;
+
+    bits += WriteTns(bs, tns);
+
     PutBit(bs, 0, LEN_GAIN_PRES);
     bits += LEN_GAIN_PRES;
 
     BitAccumulator acc = {0};
     AccumBegin(&acc, bs);
     for (int i = 0; i < coder->datacnt; i++) {
-        int len = coder->s[i] >> 24;
+        int len = (coder->s[i] & ~HUFF_CONTINUATION) >> 24;
         if (len > 0) {
             AccumPutBits(&acc, coder->s[i] & 0xffffff, len);
             bits += len;
@@ -385,8 +520,17 @@ static void PatchADTSHeader(struct faacEncStruct *hEncoder, BitStream *bs, int f
 int WriteBitstream(struct faacEncStruct *hEncoder, CoderInfo *coder, AACElement *elems, int nElems, BitStream *bs)
 {
     bs->currentBit = 0;
-    int bits = BuildFrame(hEncoder, coder, elems, nElems, bs);
+    int bits = hEncoder->drm ? WriteDrmFrame(coder, elems, hEncoder->numChannels, bs)
+                             : BuildFrame(hEncoder, coder, elems, nElems, bs);
     if (bits < 0) return -1;
+    if (hEncoder->drm) {
+        /* DRM has no fill element. The gap after the spectrum is zero
+         * padding, already cleared by InitBitStream. */
+        int floor = hEncoder->rc.resMinBits;
+        hEncoder->rc.stuffedBits = floor > bits ? floor - bits : 0;
+        bits += hEncoder->rc.stuffedBits;
+        bs->currentBit = bits;
+    }
 
     /* PutBit refuses to write past bs->size, so an oversized frame is cut
      * short, but its size is right for the caller to retry with. */

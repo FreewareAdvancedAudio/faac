@@ -59,7 +59,7 @@ typedef struct {
 
 /* Opens the account and, for CBR, sizes the reservoir from the resolved rate. */
 void RateControlReset(RateControl *rc, unsigned int numChannels,
-                      unsigned long bitRate, unsigned long sampleRate, int cbr);
+                      unsigned long bitRate, unsigned long sampleRate, unsigned frameSamples, int cbr);
 
 /* Fill after a raw_data_block of payloadBits (no ADTS header). Used by both the
    ADTS header and the controller so the two cannot disagree. */

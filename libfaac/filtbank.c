@@ -194,6 +194,14 @@ static void WindowAndMdct(faacEncStruct* hEncoder, CoderInfo *coderInfo, int blo
     const float *winR = window_long[rshape];
     int k;
 
+    if (hEncoder->drm) {
+        ApplyWindowDirect(p_out_mdct, p_prev_data, drm_window, 960);
+        ApplyWindowReverse(p_out_mdct + 960, p_in_data, drm_window, 960);
+        MDCT(p_out_mdct, 1920, overlapBuf);
+        memset(p_out_mdct + 960, 0, (BLOCK_LEN_LONG - 960) * sizeof(float));
+        return;
+    }
+
     /* Assemble the 2048-sample overlap window from the previous and
        current frame's time-domain samples. */
     memcpy(overlapBuf, p_prev_data, BLOCK_LEN_LONG*sizeof(float));
@@ -295,6 +303,7 @@ void FilterBankElement(faacEncStruct* hEncoder, CoderInfo *coderInfo, const AACE
 #endif
                 (bt == ONLY_LONG_WINDOW || bt == SHORT_LONG_WINDOW) ? KBD_WINDOW : SINE_WINDOW;
     int c;
+    if (hEncoder->drm) shape = SINE_WINDOW;
 
 #if FAAC_ENCODER_USAC
     /* only mono has a speech mode */
@@ -353,8 +362,9 @@ void MDCT( float * restrict data, int N, float * restrict work )
     const int N8 = N >> 3;
     const int logm = (N == 2 * BLOCK_LEN_LONG) ? FFT_LOGM_LONG : FFT_LOGM_SHORT;
 
-    const fftfloat * restrict cosT = mdct_cos + FFT_TBL_OFFSET(logm);
-    const fftfloat * restrict sinT = mdct_sin + FFT_TBL_OFFSET(logm);
+    const int offset = N == 1920 ? FFT_TBL_LEN : FFT_TBL_OFFSET(logm);
+    const fftfloat * restrict cosT = mdct_cos + offset;
+    const fftfloat * restrict sinT = mdct_sin + offset;
 
     /* work holds N floats: the fold's complex input in the first half, the
        FFT's natural-order output in the second. */
@@ -386,7 +396,8 @@ void MDCT( float * restrict data, int N, float * restrict work )
         xi[i] = foldedIm * cosT[i] - foldedRe * sinT[i];
     }
 
-    fft(work, work + N2, logm);
+    if (N == 1920) fft480(work, work + N2);
+    else fft(work, work + N2, logm);
 
     /* Unfold N/4 complex FFT outputs into N real coefficients, one write
        per output quarter. */

@@ -105,7 +105,7 @@ FAACAPI faac_status faac_get_library_info(faac_library_info *out_info)
     info.max_channels   = (uint32_t)MAX_CHANNELS;
     info.sbr_decimation = (uint32_t)FAAC_SBR_DECIMATION;
     info.flags          = (FAAC_ENCODER_SBR ? FAAC_LIB_SBR : 0) | (FAAC_ENCODER_PS ? FAAC_LIB_PS : 0) | (FAAC_ENCODER_DRC ? FAAC_LIB_DRC : 0)
-                        | (FAAC_ENCODER_USAC ? FAAC_LIB_USAC : 0);
+                        | FAAC_LIB_DRM | (FAAC_ENCODER_USAC ? FAAC_LIB_USAC : 0);
 
     /* Write at most the caller's struct_size so a newer library cannot overrun
      * an older, smaller faac_library_info; report the byte count actually set. */
@@ -213,6 +213,12 @@ static faac_status validate_params(const faac_params *p, uint64_t *bit_rate_per_
         return FAAC_ERR_UNSUPPORTED;
     }
     switch (p->stream_format) {
+        case FAAC_STREAM_DRM:
+            if ((p->sample_rate != 12000 && p->sample_rate != 24000) ||
+                p->channels > 2 || (p->object_type != FAAC_OBJ_LC && p->object_type != FAAC_OBJ_AUTO) ||
+                p->short_control == FAAC_SHORTCTL_NOLONG || p->drc_profile != FAAC_DRC_OFF)
+                return FAAC_ERR_UNSUPPORTED;
+            break;
         case FAAC_STREAM_RAW: case FAAC_STREAM_ADTS: case FAAC_STREAM_ADTS_MPEG2: break;
         default: return FAAC_ERR_INVALID_ARGUMENT;
     }
@@ -261,7 +267,7 @@ static faac_status validate_params(const faac_params *p, uint64_t *bit_rate_per_
     case FAAC_RC_CBR:
         if (p->quality || !*bit_rate_per_channel)
             return FAAC_ERR_INVALID_ARGUMENT;
-        if (*bit_rate_per_channel > MaxBitrate(p->sample_rate))
+        if (*bit_rate_per_channel > MaxBitrate(p->sample_rate, p->stream_format == FAAC_STREAM_DRM ? 960 : FRAME_LEN))
             return FAAC_ERR_INVALID_ARGUMENT;
         break;
     default:
@@ -335,10 +341,16 @@ FAACAPI faac_status faac_encoder_open(const faac_params *caller, faac_encoder **
     cfg->bitRate       = (unsigned long)bit_rate_per_channel;
     cfg->bandWidth     = config->bandwidth;
     cfg->quantqual     = config->quality;
-    cfg->outputFormat  = config->stream_format == FAAC_STREAM_RAW ? RAW_STREAM : ADTS_STREAM;
+    h->drm = config->stream_format == FAAC_STREAM_DRM;
+    cfg->outputFormat  = h->drm || config->stream_format == FAAC_STREAM_RAW ? RAW_STREAM : ADTS_STREAM;
     cfg->inputFormat   = (unsigned int)config->input_format;
     cfg->shortctl      = (int)config->short_control;
     cfg->usePns        = (config->flags & FAAC_FLAG_PNS) ? 1 : 0;
+    if (h->drm) {
+        cfg->aacObjectType = LOW;
+        cfg->shortctl = SHORTCTL_NOSHORT;
+        cfg->usePns = 0;
+    }
     cfg->maxBitRate    = config->peak_bit_rate;
     cfg->rateControl   = rate_mode_to_core(config->rate_control);
 #if FAAC_DRC_GAINS
@@ -448,7 +460,7 @@ static uint32_t faacEncoderDelay(const faacEncStruct *h)
     if (IsPS(h->config.aacObjectType))
         return 2 * FRAME_LEN + RESAMPLE_FILTER_LEN / 2 + 1 + 256;
     switch (h->config.aacObjectType) {
-        case LOW:   return FRAME_LEN;
+        case LOW:   return faacFrameSamples(h);
         case HE_V1: return 2 * FRAME_LEN + RESAMPLE_FILTER_LEN / 2 + 1;
     }
     assert(0 && "faacEncoderDelay: unhandled aacObjectType");
@@ -488,7 +500,7 @@ FAACAPI faac_status faac_encoder_get_info(const faac_encoder *encoder, faac_enco
     info.bit_rate         = (uint32_t)((uint64_t)h->config.bitRate * h->numChannels);
     info.bandwidth        = (uint32_t)h->config.bandWidth;
     info.quality        = (uint32_t)h->config.quantqual;
-    info.stream_format    = h->config.outputFormat == RAW_STREAM ? FAAC_STREAM_RAW :
+    info.stream_format    = h->drm ? FAAC_STREAM_DRM : h->config.outputFormat == RAW_STREAM ? FAAC_STREAM_RAW :
         h->config.mpegVersion == MPEG2 ? FAAC_STREAM_ADTS_MPEG2 : FAAC_STREAM_ADTS;
     info.encoder_delay    = faacEncoderDelay(h);
 #if FAAC_DRC_GAINS
