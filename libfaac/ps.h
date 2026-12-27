@@ -38,7 +38,7 @@ typedef struct PsRef {
     uint8_t valid, band_mode, icc_on, ext_on;
 } PsRef;
 typedef struct PsHybrid {
-    float history[2][3][6][2], coef[8][7][2];
+    float history[2][3][6][2], coef[4][7][2];
     int initialized;
 } PsHybrid;
 

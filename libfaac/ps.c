@@ -89,6 +89,48 @@ static int write_ps_params(BitStream *bs, const int8_t *cur, const int8_t *prev,
 
 /* The low three QMF bands need finer stereo resolution (ISO/IEC 14496-3 8.6.4.3).
  * Six slots of look-ahead center the 13-tap bank. */
+static void ps_hybrid_bands(float coef[4][7][2], float in[3][44][2], int n, float out[10][2])
+{
+    static const float g2[7] = {0, .01899487526049f, 0,  -.07293139167538f,
+                                0, .30596630545168f, .5f};
+    float t[8][2];
+    /* The filters 7 - q are the conjugates of q. */
+    for (int q = 0; q < 4; q++) {
+        float rr = coef[q][6][0] * in[0][n + 6][0], ri = coef[q][6][0] * in[0][n + 6][1];
+        float ir = 0, ii = 0;
+        for (int j = 0; j < 6; j++) {
+            const float *a = in[0][n + j], *b = in[0][n + 12 - j];
+            float fr = coef[q][j][0], fi = coef[q][j][1];
+            rr += fr * (a[0] + b[0]);
+            ri += fr * (a[1] + b[1]);
+            ir += fi * (a[0] - b[0]);
+            ii += fi * (a[1] - b[1]);
+        }
+        t[q][0] = rr - ii;
+        t[q][1] = ri + ir;
+        t[7 - q][0] = rr + ii;
+        t[7 - q][1] = ri - ir;
+    }
+    for (int i = 0; i < 2; i++) {
+        out[0][i] = t[6][i];
+        out[1][i] = t[7][i];
+        out[2][i] = t[0][i];
+        out[3][i] = t[1][i];
+        out[4][i] = t[2][i] + t[5][i];
+        out[5][i] = t[3][i] + t[4][i];
+    }
+    for (int k = 1; k < 3; k++) {
+        int reverse = k == 1;
+        for (int i = 0; i < 2; i++) {
+            float c = g2[6] * in[k][n + 6][i], sum = 0;
+            for (int j = 1; j < 6; j += 2)
+                sum += g2[j] * (in[k][n + j][i] + in[k][n + 12 - j][i]);
+            out[6 + 2 * (k - 1) + reverse][i] = c + sum;
+            out[6 + 2 * (k - 1) + !reverse][i] = c - sum;
+        }
+    }
+}
+
 void PsHybridAnalyze(PsHybrid *state, float in[2][3][44][2], float energy[2][4][PS_BANDS],
                      float cross[4][PS_BANDS], float crossImag[4][PS_BANDS], int slots)
 {
@@ -99,11 +141,9 @@ void PsHybridAnalyze(PsHybrid *state, float in[2][3][44][2], float energy[2][4][
                                 .09885108575264f,
                                 .11793710567217f,
                                 .125f};
-    static const float g2[7] = {0, .01899487526049f, 0,  -.07293139167538f,
-                                0, .30596630545168f, .5f};
     static const unsigned char map[10] = {1, 0, 0, 1, 2, 3, 4, 5, 6, 7};
     if (!state->initialized) {
-        for (int q = 0; q < 8; q++)
+        for (int q = 0; q < 4; q++)
             for (int j = 0; j < 7; j++) {
                 double phase = -2.0 * 3.14159265358979323846 * (q + .5) * (j - 6) / 8;
                 state->coef[q][j][0] = (float)(g8[j] * cos(phase));
@@ -113,40 +153,8 @@ void PsHybridAnalyze(PsHybrid *state, float in[2][3][44][2], float energy[2][4][
     }
     for (int n = 0; n < slots; n += FAAC_SBR_DECIMATION) {
         float out[2][10][2];
-        for (int ch = 0; ch < 2; ch++) {
-            float t[8][2];
-            for (int q = 0; q < 8; q++) {
-                float sr = state->coef[q][6][0] * in[ch][0][n + 6][0];
-                float si = state->coef[q][6][0] * in[ch][0][n + 6][1];
-                for (int j = 0; j < 6; j++) {
-                    float fr = state->coef[q][j][0], fi = state->coef[q][j][1];
-                    float ar = in[ch][0][n + j][0], ai = in[ch][0][n + j][1];
-                    float br = in[ch][0][n + 12 - j][0], bi = in[ch][0][n + 12 - j][1];
-                    sr += fr * (ar + br) - fi * (ai - bi);
-                    si += fr * (ai + bi) + fi * (ar - br);
-                }
-                t[q][0] = sr;
-                t[q][1] = si;
-            }
-            for (int i = 0; i < 2; i++) {
-                out[ch][0][i] = t[6][i];
-                out[ch][1][i] = t[7][i];
-                out[ch][2][i] = t[0][i];
-                out[ch][3][i] = t[1][i];
-                out[ch][4][i] = t[2][i] + t[5][i];
-                out[ch][5][i] = t[3][i] + t[4][i];
-            }
-            for (int k = 1; k < 3; k++) {
-                int reverse = k == 1;
-                for (int i = 0; i < 2; i++) {
-                    float c = g2[6] * in[ch][k][n + 6][i], sum = 0;
-                    for (int j = 1; j < 6; j += 2)
-                        sum += g2[j] * (in[ch][k][n + j][i] + in[ch][k][n + 12 - j][i]);
-                    out[ch][6 + 2 * (k - 1) + reverse][i] = c + sum;
-                    out[ch][6 + 2 * (k - 1) + !reverse][i] = c - sum;
-                }
-            }
-        }
+        ps_hybrid_bands(state->coef, in[0], n, out[0]);
+        ps_hybrid_bands(state->coef, in[1], n, out[1]);
         int e = n * 4 / slots;
         for (int k = 0; k < 10; k++) {
             int b = map[k];
@@ -175,8 +183,8 @@ typedef struct {
  * bands that could carry a phase difference. The extension costs about 10 bits a frame, and the
  * real-part ICC already turns most phase offsets into lower coherence, so it is worth sending
  * only where this gap is large (inter-channel delay, as in spaced-microphone speech). */
-static float ps_phase_gap(float energy[2][64], const float crossReal[64],
-                          const float crossImag[64], int phases, float l, float r)
+static float ps_phase_gap(float energy[2][PS_BANDS], const float crossReal[PS_BANDS],
+                          const float crossImag[PS_BANDS], int phases, float l, float r)
 {
     float gap = 0;
     for (int b = 0; b < phases; b++) {
@@ -193,8 +201,8 @@ static float ps_phase_gap(float energy[2][64], const float crossReal[64],
     return gap;
 }
 
-static void ps_analyze_frame(float energy[2][64], const float crossReal[64],
-                             const float crossImag[64], PsFrameParams *fd, int bands, int phases)
+static void ps_analyze_frame(float energy[2][PS_BANDS], const float crossReal[PS_BANDS],
+                             const float crossImag[PS_BANDS], PsFrameParams *fd, int bands, int phases)
 {
     float l = 0, r = 0, cross = 0;
     for (int k = 0; k < PS_BANDS; k++) {
@@ -330,9 +338,10 @@ void PsAnalyze(SbrStereo *stereo, PsFrame *fd)
     fd->ps_band_mode = stereo->numEnv == 1 ? 0 : 1;
     int bands = fd->ps_band_mode ? PS_BANDS : PS_LOW_BANDS;
     int phases = fd->ps_band_mode ? PS_PHASE_BANDS : PS_LOW_PHASE_BANDS;
+    int half = !fd->ps_band_mode;
     /* Save low-rate core bits with one envelope and ten parameter bands. */
     fd->ps_num_env = stereo->numEnv;
-    float energy[2][64], crossReal[64], crossImag[64];
+    float energy[2][PS_BANDS], crossReal[PS_BANDS], crossImag[PS_BANDS];
     PsFrameParams params = {0};
     fd->enable_icc = fd->enable_phase = 0;
     for (int e = 0; e < fd->ps_num_env; e++) {
@@ -341,7 +350,7 @@ void PsAnalyze(SbrStereo *stereo, PsFrame *fd)
         memset(crossImag, 0, sizeof(crossImag));
         for (int p = e * 4 / fd->ps_num_env; p < (e + 1) * 4 / fd->ps_num_env; p++)
             for (int k = 0; k < PS_BANDS; k++) {
-                int b = fd->ps_band_mode ? k : k / 2;
+                int b = k >> half;
                 energy[0][b] += stereo->energy[0][p][k];
                 energy[1][b] += stereo->energy[1][p][k];
                 crossReal[b] += stereo->cross[p][k];
