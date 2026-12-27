@@ -16,6 +16,7 @@ static const uint8_t mono[] = {
     0x00, 0x00, 0xf1, 0x26, 0x63, 0x1b, 0x0a, 0xce, 0x82, 0xdb, 0x4d, 0x2d,
     0x87, 0xbf, 0xf5, 0xff,
 };
+#if MAX_CHANNELS >= 2 && !defined(FAAD_DISABLE_DAB)
 static const uint8_t stereo[] = {
     0x1c, 0x46, 0xfe, 0x14, 0x2a, 0x30, 0x09, 0x01, 0x41, 0x09, 0x57, 0x1c,
     0xe8, 0x19, 0x73, 0x0a, 0x20, 0x14, 0xa2, 0x91, 0x90, 0x14, 0xa0, 0x2b,
@@ -40,6 +41,7 @@ static const uint8_t intensity[] = {
     0x57, 0x4c, 0xce, 0xd2, 0x3f, 0xaf, 0x3d, 0x07, 0xcb, 0xb9, 0x5b, 0xdf,
     0x29, 0xe7, 0xcb, 0xf4, 0x0a, 0x05, 0x02, 0x81, 0xfa, 0x38,
 };
+#ifndef FAAD_DISABLE_SBR
 static const uint8_t sbr[] = {
     0x0f, 0x18, 0xde, 0x9b, 0x00, 0x7f, 0xff, 0x53, 0x08, 0x60, 0x50, 0x50,
     0x03, 0x84, 0x40, 0x20, 0x42, 0xe3, 0x3f, 0xc3, 0xe9, 0xc1, 0xf3, 0xf8,
@@ -52,6 +54,9 @@ static const uint8_t sbr[] = {
     0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
     0x00, 0x00, 0x18, 0x06, 0x38, 0x00, 0x00, 0x00, 0xae, 0x81, 0xab, 0x7f,
 };
+
+#endif
+#endif
 
 static void check(uint8_t mode, const uint8_t *frame, unsigned len,
                   unsigned samples, unsigned expect)
@@ -81,7 +86,13 @@ static void check(uint8_t mode, const uint8_t *frame, unsigned len,
     assert(faad_decode_frame(d, frame, len, &used, pcm, sizeof(pcm), &got, &flags) == FAAD_OK);
     assert(used == len && got == samples * sizeof(int16_t));
     assert((flags & (FAAD_FRAME_SBR | FAAD_FRAME_CONCEALED | FAAD_FRAME_DEGRADED)) == expect);
-    if (!(expect & FAAD_FRAME_SBR)) {
+    if (expect & FAAD_FRAME_SBR) {
+        /* The extension has a second CRC at the opposite end of the frame. */
+        memcpy(bad, frame, len);
+        bad[len-1] ^= 1;
+        assert(faad_decode_frame(d, bad, len, &used, pcm, sizeof(pcm), &got, &flags) == FAAD_OK);
+        assert(flags & FAAD_FRAME_DEGRADED);
+    } else {
         unsigned i = 0;
         while (i < samples && pcm[i] == 0) ++i;
         assert(i < samples);
@@ -92,7 +103,13 @@ static void check(uint8_t mode, const uint8_t *frame, unsigned len,
 int main(void)
 {
     check(0x02, mono, sizeof(mono), 0, 0);
-#ifndef FAAD_DISABLE_DAB
+    faad_library_info info = { .struct_size = sizeof(info) };
+    assert(faad_get_library_info(&info) == FAAD_OK);
+#ifdef FAAD_DISABLE_DAB
+    assert(!(info.flags & FAAD_LIB_DRM));
+    check(0x01, mono, sizeof(mono), 0, 0);
+#else
+    assert(info.flags & FAAD_LIB_DRM);
     check(0x01, mono, sizeof(mono), 960, 0);
 #if MAX_CHANNELS >= 2
     check(0x13, stereo, sizeof(stereo), 1920, 0);

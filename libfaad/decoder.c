@@ -458,7 +458,7 @@ FAADAPI faad_status faad_get_library_info(faad_library_info *out_info)
     info.flags |= FAAD_LIB_PS;
 #endif
 #ifndef FAAD_DISABLE_DAB
-    info.flags |= FAAD_LIB_DAB;
+    info.flags |= FAAD_LIB_DAB | FAAD_LIB_DRM;
 #endif
 #ifndef FAAD_DISABLE_DRC
     info.flags |= FAAD_LIB_DRC;

@@ -104,6 +104,7 @@ enum faad_library_flag {
     FAAD_LIB_DOWNMIX = 1u << 4,     /* downmix_mode is supported */
     FAAD_LIB_USAC = 1u << 5,        /* USAC (xHE-AAC) support is compiled in */
     FAAD_LIB_UNIDRC = 1u << 6,      /* MPEG-D DRC (uniDrc) of xHE-AAC streams is compiled in */
+    FAAD_LIB_DRM = 1u << 7,         /* Digital Radio Mondiale AAC */
     FAAD_LIB_FLAG_MAX = 0x7fffffff
 };
 
