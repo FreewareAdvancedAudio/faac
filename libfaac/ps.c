@@ -380,23 +380,24 @@ void PsAnalyze(SbrStereo *stereo, PsFrame *fd)
     stereo->analyzed++;
 }
 
+/* Four independent sums vectorize and keep the rounding of single precision small.
+ * Many processors have no double precision. n is a multiple of four. */
+static float ps_dot(const float *a, const float *b, int n)
+{
+    float sum[4] = {0};
+    for (int i = 0; i < n; i += 4)
+        for (int j = 0; j < 4; j++)
+            sum[j] += a[i + j] * b[i + j];
+    return (sum[0] + sum[1]) + (sum[2] + sum[3]);
+}
+
 /* Avoid cancellation in the mono sum while preserving mean stereo energy. */
 static void ps_stereo_energy(const float *left, const float *right, int n, double *el,
                              double *er, double *ec)
 {
-    /* The products are exact in double; the sums are what is latency-bound. Four independent
-     * accumulators break that chain and vectorize, at the cost of regrouping the rounding.
-     * n is a multiple of four. */
-    double l[4] = {0}, r[4] = {0}, cross[4] = {0};
-    for (int i = 0; i < n; i += 4)
-        for (int j = 0; j < 4; j++) {
-            l[j] += (double)left[i + j] * left[i + j];
-            r[j] += (double)right[i + j] * right[i + j];
-            cross[j] += (double)left[i + j] * right[i + j];
-        }
-    *el = (l[0] + l[1]) + (l[2] + l[3]);
-    *er = (r[0] + r[1]) + (r[2] + r[3]);
-    *ec = (cross[0] + cross[1]) + (cross[2] + cross[3]);
+    *el = ps_dot(left, left, n);
+    *er = ps_dot(right, right, n);
+    *ec = ps_dot(left, right, n);
 }
 
 static float ps_downmix_gain(double l, double r, double cross, float *weight)
