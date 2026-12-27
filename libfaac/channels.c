@@ -399,11 +399,9 @@ int WriteBitstream(struct faacEncStruct *hEncoder, CoderInfo *coder, AACElement 
     int bits = BuildFrame(hEncoder, coder, elems, nElems, bs);
     if (bits < 0) return -1;
 
-    /* Safe to bounds-check after writing: PutBit refuses to write past
-     * bs->size, so an oversized frame truncates rather than overflowing. */
+    /* PutBit refuses to write past bs->size, so an oversized frame is cut
+     * short, but its size is right for the caller to retry with. */
     hEncoder->usedBytes = (bits + 7) >> 3;
-    if (hEncoder->usedBytes > bs->size) return -1;
-    if (hEncoder->usedBytes > ADTS_MAX_FRAME_SIZE) return -1;
 
     PatchADTSHeader(hEncoder, bs, hEncoder->usedBytes);
     return bits;

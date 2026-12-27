@@ -678,8 +678,7 @@ static int EncodePass(faacEncStruct *hEncoder, CoderInfo *coderInfo, unsigned in
     if (WriteBitstream(hEncoder, coderInfo, hEncoder->elements, hEncoder->numElements, &bitStream) < 0)
         return -1;
 
-    /* Round the written bits up to complete bytes. */
-    return (int)((bitStream.currentBit + 7) >> 3);
+    return (int)hEncoder->usedBytes;
 }
 
 /* Put each channel back to the state AACstereo left it in, so a pass starts
@@ -1094,6 +1093,9 @@ static int encodeFrame(faacEncStruct *hEncoder, int flushing, unsigned char *out
 
         RestorePassState(hEncoder, coderInfo, numChannels, sfbnSnap, cut);
     }
+
+    if ((unsigned int)frameBytes > min(bufferSize, ADTS_MAX_FRAME_SIZE))
+        return -1;
 
     /* The caps are per frame, so the backoff must not outlive the frame: left
      * sticky, one hard frame drags the stream down (2% BD-rate), and with

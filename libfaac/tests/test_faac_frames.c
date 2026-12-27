@@ -102,17 +102,21 @@ static unsigned walk(const stream *s, uint32_t channels, int *seq, unsigned max_
 static void test_ceiling(uint32_t max_channels)
 {
     /* Noise at top quality or the highest accepted rate drives frames to the limit (mono VBR
-     * and mono ABR 264k land on exactly 6144 bits), so the check can actually fail. */
-    static const struct { uint32_t channels; enum faac_rate_control rc; uint32_t bit_rate, quality; int noise; } modes[] = {
-        { 1, FAAC_RC_ABR, 128000, 0, 0 }, { 2, FAAC_RC_ABR, 128000, 0, 0 },
-        { 2, FAAC_RC_CBR, 128000, 0, 0 }, { 2, FAAC_RC_VBR, 0, 5000, 0 },
-        { 1, FAAC_RC_VBR, 0, 5000, 1 }, { 2, FAAC_RC_VBR, 0, 5000, 1 },
-        { 1, FAAC_RC_ABR, 264000, 0, 1 }, { 2, FAAC_RC_CBR, 256000, 0, 1 },
+     * and mono ABR 264k land on exactly 6144 bits), so the check can actually fail. Bursts
+     * of it in eight channels start above what an ADTS header can state. */
+    static const struct { uint32_t channels; enum faac_rate_control rc; uint32_t bit_rate, quality; enum { TONES, NOISE, BURSTS } pcm; } modes[] = {
+        { 1, FAAC_RC_ABR, 128000, 0, TONES }, { 2, FAAC_RC_ABR, 128000, 0, TONES },
+        { 2, FAAC_RC_CBR, 128000, 0, TONES }, { 2, FAAC_RC_VBR, 0, 5000, TONES },
+        { 1, FAAC_RC_VBR, 0, 5000, NOISE }, { 2, FAAC_RC_VBR, 0, 5000, NOISE },
+        { 1, FAAC_RC_ABR, 264000, 0, NOISE }, { 2, FAAC_RC_CBR, 256000, 0, NOISE },
+        { 8, FAAC_RC_VBR, 0, 5000, BURSTS },
     };
     for (size_t i = 0; i < sizeof(modes) / sizeof(modes[0]); i++) {
         uint32_t frames = RATE * 2;
         if (modes[i].channels > max_channels) continue; /* build has fewer channels */
-        int16_t *pcm = modes[i].noise ? pcm_make_noise(modes[i].channels, frames) : pcm_make(RATE, modes[i].channels, frames);
+        int16_t *pcm = modes[i].pcm == TONES ? pcm_make(RATE, modes[i].channels, frames) : pcm_make_noise(modes[i].channels, frames);
+        for (uint32_t n = 0; modes[i].pcm == BURSTS && n < frames * modes[i].channels; n++)
+            if (n / modes[i].channels / 3000 % 4) pcm[n] /= 1000;
         stream s = encode(modes[i].channels, modes[i].rc, modes[i].bit_rate, modes[i].quality, 0, pcm, frames);
         FT_CHECK(walk(&s, modes[i].channels, NULL, 0) > 0);
         free(s.data);

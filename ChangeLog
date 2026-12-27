@@ -24,6 +24,8 @@ Unreleased
 	  instructions, as frames that turn out too large take fewer passes.
 	  Music gains about 5% in CBR at 256 kbit/s
 	* CBR no longer exceeds the decoder's buffer by a few bits in rare frames
+	* Loud attacks in 7.1 at a very high VBR quality no longer end the encode
+	  with an error
 	* Speech in ABR lands closer to the requested bitrate, where low rates
 	  took up to half more and higher ones less. The bits a pause saves now
 	  go to the sound after it
