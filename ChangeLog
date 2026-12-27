@@ -8,6 +8,10 @@ Unreleased
 	  7.1 with --downmix, HE-AAC too. AAC-LC needs no buffers for every
 	  channel there. The new build option decoder-downmix=false leaves all
 	  downmixing out
+	* faad --adts refuses 5.1.2 and 6.1 with a channel configuration
+	  above 7, which ADTS cannot carry. It labelled them as 5.1 and 3.0.
+	  Quad, hexagonal and 6.0 keep their layout there, where they became
+	  4.0 and 5.1
 	* --drc no longer counts the LFE as loudness in 5.1 and 7.1. Loud bass
 	  there turned the other channels down, by up to about 9 dB
 	* HE-AAC blurs attacks less above the crossover. libfaac starts an SBR

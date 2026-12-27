@@ -951,9 +951,9 @@ int run_decoding_session_ext(const decode_options_t *opts,
             ret_status = DECODE_ERROR;
             goto cleanup;
         }
-        if (adts_params_from_asc(&asc, true, &adts_p)) {
-            log_msgf(log_cb, user_data, 0, "%s: core sample rate %u Hz has no ADTS sampling frequency index\n",
-                    infile, (unsigned)asc.sample_rate);
+        const char *why = adts_params_from_asc(&asc, true, &adts_p);
+        if (why) {
+            log_msgf(log_cb, user_data, 0, "%s: cannot be written as ADTS, %s\n", infile, why);
             ret_status = DECODE_ERROR;
             goto cleanup;
         }
@@ -1030,9 +1030,6 @@ int run_decoding_session_ext(const decode_options_t *opts,
         AscInfo asc_info = { 0 };
         if (st == FAAD_ERR_UNSUPPORTED && is_mp4)
             asc_codec_parse(track.asc_buf, track.asc_len, &asc_info);
-        /* From 7 on, the configuration is not the channel count. */
-        if (asc_info.channel_config >= 7)
-            asc_info.num_channels = asc_info.channel_config == 11 ? 7 : 8;
         if (asc_info.frame_length_flag && faad_get_library_info(&lib) == FAAD_OK &&
             !(lib.flags & FAAD_LIB_DAB))
             log_msgf(log_cb, user_data, 0, "Failed to open FAAD decoder: the stream uses 960-sample frames (Digital Audio Broadcasting), which this build lacks (needs -Ddecoder-dab=true)\n");

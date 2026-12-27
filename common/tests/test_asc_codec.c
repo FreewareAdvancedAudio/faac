@@ -75,5 +75,15 @@ int main(void)
     if (asc_codec_build(&with_pce, out, sizeof(out)) != 0)
         return 5;
 
+    /* From 7 on, the configuration is not the channel count. */
+    static const uint8_t channels[16] = { 0, 1, 2, 3, 4, 5, 6, 8, 0, 0, 0, 7, 8, 0, 8, 0 };
+    for (int config = 1; config < 16; config++) {
+        const uint8_t asc[2] = { 0x11, (uint8_t)(0x80 | config << 3) }; /* LC, 48 kHz */
+        AscInfo info;
+        asc_codec_parse(asc, sizeof(asc), &info);
+        if (info.channel_config != config || info.num_channels != channels[config])
+            return 6;
+    }
+
     return 0;
 }

@@ -69,6 +69,14 @@ def main():
         chunk = struct.pack(">H", 4096) + struct.pack("<h", 6000) * 2048
         target.write_bytes(header + drc() + chunk * 2)
 
+    # 5.1.2 has a selector of its own and no ADTS form.
+    target = corpus / "lc-5.1.2"
+    if not target.exists():
+        flags = (1 << 2) | (1 << 12) | (1 << 17) | (14 << 24)
+        header = struct.pack(">IBBHHH", flags, 8, 0, 0, 0, 100)
+        chunk = struct.pack(">H", 8192) + struct.pack("<h", 6000) * 4096
+        target.write_bytes(header + drc() + chunk * 2)
+
     # One seed per DRC profile so the analyzer and the fill element are always
     # replayed: stereo 48 kHz LC with a loud-then-quiet tone.
     for profile in range(1, 6):

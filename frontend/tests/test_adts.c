@@ -21,7 +21,7 @@
 
 static void test_header_roundtrip(void)
 {
-    AscInfo asc = { .object_type = 2, .sample_rate = 44100, .num_channels = 2 };
+    AscInfo asc = { .object_type = 2, .sample_rate = 44100, .channel_config = 2 };
     adts_params params;
     assert(adts_params_from_asc(&asc, false, &params) == NULL);
     assert(params.profile == 1 && params.sr_idx == 4 && params.channel_cfg == 2
@@ -43,19 +43,22 @@ static void test_header_roundtrip(void)
 static void test_adts_constraints(void)
 {
     adts_params params;
-    AscInfo asc = { .object_type = 2, .sample_rate = 12345, .num_channels = 2 };
+    AscInfo asc = { .object_type = 2, .sample_rate = 12345, .channel_config = 2 };
     assert(adts_params_from_asc(&asc, false, &params) != NULL);
     asc.sample_rate = 44100;
     asc.object_type = 5;
     assert(adts_params_from_asc(&asc, false, &params) != NULL);
     assert(adts_params_from_asc(&asc, true, &params) == NULL && params.profile == 1);
     asc.object_type = 2;
-    asc.num_channels = 0;
+    asc.channel_config = 0;
     assert(adts_params_from_asc(&asc, false, &params) != NULL);
     assert(adts_params_from_asc(&asc, true, &params) == NULL && params.channel_cfg == 0);
-    asc.num_channels = 8;
-    assert(adts_params_from_asc(&asc, false, &params) != NULL);
+    asc.num_channels = asc.pce.channels = 6; /* hexagonal, say: a PCE has the layout */
+    assert(adts_params_from_asc(&asc, false, &params) == NULL && params.channel_cfg == 0);
     assert(adts_params_from_asc(&asc, true, &params) == NULL && params.channel_cfg == 0);
+    asc.channel_config = 14; /* 5.1.2 needs four bits */
+    assert(adts_params_from_asc(&asc, false, &params) != NULL);
+    assert(adts_params_from_asc(&asc, true, &params) != NULL);
 }
 
 int main(void)

@@ -61,7 +61,7 @@ typedef struct {
 typedef struct {
     uint8_t  object_type;     /* core AOT (2 = AAC-LC) */
     uint32_t sample_rate;     /* core sample rate, Hz */
-    uint8_t  num_channels;
+    uint8_t  num_channels;    /* 0 if channel_config is reserved or not supported */
     uint8_t  channel_config;
     AscPce   pce;
     bool     sbr_present;
@@ -173,7 +173,9 @@ static inline void asc_codec_parse(const uint8_t *buf, uint32_t len, AscInfo *ou
     out->object_type = (uint8_t)aot;
 
     out->sample_rate = asc_parse_sample_rate(&br);
-    out->channel_config = out->num_channels = (uint8_t)asc_br_get(&br, 4);
+    out->channel_config = (uint8_t)asc_br_get(&br, 4);
+    static const uint8_t channels[16] = { 0, 1, 2, 3, 4, 5, 6, 8, 0, 0, 0, 7, 8, 0, 8, 0 };
+    out->num_channels = channels[out->channel_config];
 
     if (aot == 5 || aot == 29) {
         /* Explicit hierarchical form: the SBR (29: SBR+PS) object wraps the
@@ -194,7 +196,7 @@ static inline void asc_codec_parse(const uint8_t *buf, uint32_t len, AscInfo *ou
     out->frame_length_flag = asc_br_get(&br, 1) != 0; /* frameLengthFlag */
     if (asc_br_get(&br, 1)) asc_skip_core_coder_delay(&br); /* coreCoderDelay */
     bool extension_flag = asc_br_get(&br, 1) != 0;
-    if (out->num_channels == 0) {
+    if (out->channel_config == 0) {
         out->num_channels = asc_parse_pce(&br, &out->pce);
         if (!out->num_channels) return;
     }

@@ -44,20 +44,22 @@ const char *adts_params_from_asc(const AscInfo *asc, bool lenient, adts_params *
     if (sr_idx < 0)
         return "its core sample rate has no ADTS sampling frequency index";
 
+    if (asc->channel_config > 7)
+        return "its channel configuration does not fit an ADTS header";
+
     if (lenient) {
         out->profile = (asc->object_type >= 1 && asc->object_type <= 4) ? (uint8_t)(asc->object_type - 1) : 1;
-        out->channel_cfg = asc->num_channels & 7;
+        out->channel_cfg = asc->channel_config;
     } else {
         /* The 2-bit profile names Main, LC, SSR and LTP; any other object type has no ADTS form. */
         if (asc->object_type < 1 || asc->object_type > 4)
             return "its AAC object type has no ADTS profile";
         /* Configuration 0 puts the layout in a program config element, which the caller must then
-         * write into the frames; 8 and up are reserved. */
-        bool pce = asc->channel_config == 0 && asc->pce.channels;
-        if (!pce && (asc->num_channels < 1 || asc->num_channels > 7))
+         * write into the frames. */
+        if (!asc->channel_config && !asc->pce.channels)
             return "its channel configuration cannot be written in an ADTS header";
         out->profile = (uint8_t)(asc->object_type - 1);
-        out->channel_cfg = pce ? 0 : asc->num_channels;
+        out->channel_cfg = asc->channel_config;
     }
     out->sr_idx = (uint8_t)sr_idx;
     out->raw_blocks = 0;
