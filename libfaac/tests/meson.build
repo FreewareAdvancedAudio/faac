@@ -100,3 +100,9 @@ test('test_unit_faac_abi',
         include_directories: ['..', '../..', '../../include'],
         link_with: libfaac,
         c_args: c_args + [(cc.get_argument_syntax() == 'msvc') ? '/UNDEBUG' : '-UNDEBUG']))
+
+test('test_unit_faac_tables',
+    executable('test_faac_tables', 'test_faac_tables.c', 'test_faac_tables_const.c',
+        include_directories: ['..', '../..', '../../include', '../../common', '../../common/tests'],
+        c_args: common_args['c_args'],
+        dependencies: [libm]))

@@ -19,82 +19,14 @@
 
 #include "coder.h"
 #include "filtbank.h"
+#include "filtbank_tables.h"
 #include "frame.h"
 #include "fft.h"
 #include "util.h"
 
-/* Sine windows, ISO/IEC 13818-7 4.6.4, and the MDCT pre/post-twiddles
- * cos/sin(freq*(i+1/8)) for both block sizes, short slice first. Built once
- * per process in double, rounded to float when stored, and shared read-only
- * by every handle. A twiddle table breaks the serial cos/sin recurrence that
- * kept the MDCT twiddle loops from vectorizing, and is more accurate. The two
- * long slopes sit in one array indexed by ics_info window_shape, so picking a
- * window is address arithmetic, not a pointer select the compiler would unswitch
- * the windowing loops on. */
-static float window_long[2][BLOCK_LEN_LONG];
-static float sin_window_short[BLOCK_LEN_SHORT];
-static fftfloat mdct_cos[FFT_TBL_LEN];
-static fftfloat mdct_sin[FFT_TBL_LEN];
-
-/* Kaiser-Bessel-derived window, alpha 4, rising half, ISO/IEC 14496-3
- * 4.6.11.3.2: the cumulative Kaiser kernel, normalized, under a square root.
- * The kernel is evaluated once into w[] and accumulated in place; its last
- * point (v = 1) is I0(0) = 1. With v = 2i/n - 1, 1 - v^2 = 4i(n - i)/n^2. */
-static void kbd_window(float *w, int n)
-{
-    const double c = 16.0 * M_PI_DOUBLE * M_PI_DOUBLE / ((double)n * n);
-    double sum = 1.0, run = 0.0;
-    int i;
-
-    for (i = 0; i < n; i++) {
-        double q = c * (i * (n - i));
-        double term = 1.0, k = 1.0;
-        int m;
-
-        for (m = 1; term > k * 1e-17; m++) {
-            term *= q / ((double)m * m);
-            k += term;
-        }
-        w[i] = (float)k;
-        sum += k;
-    }
-    for (i = 0; i < n; i++) {
-        run += w[i];
-        /* fabs: the quotient is never negative, which tells the compiler sqrt
-         * needs no errno path (a libm call inside the loop, with its spills). */
-        w[i] = (float)sqrt(fabs(run / sum));
-    }
-}
-
 void FilterBankTablesInit(void)
 {
-    static const unsigned char logms[2] = { FFT_LOGM_SHORT, FFT_LOGM_LONG };
-    int t;
-
-    /* One loop body for both sizes: two constant-argument calls would be
-     * cloned and unrolled separately under LTO. */
-    kbd_window(window_long[KBD_WINDOW], BLOCK_LEN_LONG);
-
-    for (t = 0; t < 2; t++)
-    {
-        int logm = logms[t];
-        int size = 1 << logm;
-        int halfLen = 2 * size;
-        float *win = (logm == FFT_LOGM_SHORT) ? sin_window_short : window_long[SINE_WINDOW];
-        int off = FFT_TBL_OFFSET(logm);
-        double freq = 2.0 * M_PI_DOUBLE / (double)(4 * size);
-        int i;
-
-        for (i = 0; i < halfLen; i++)
-            win[i] = (float)sin((M_PI_DOUBLE / (2 * halfLen)) * (i + 0.5));
-
-        for (i = 0; i < size; i++)
-        {
-            double theta = freq * ((double)i + 0.125);
-            mdct_cos[off + i] = (fftfloat)cos(theta);
-            mdct_sin[off + i] = (fftfloat)sin(theta);
-        }
-    }
+    build_filtbank_tables();
 }
 
 /* SBR analysis looks back beyond the frame of input. */

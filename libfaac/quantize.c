@@ -20,6 +20,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "quantize.h"
+#include "quantize_tables.h"
 #include "huff2.h"
 #include "huffdata.h"
 #include "cpu_compute.h"
@@ -56,18 +57,10 @@ static QuantizeFunc qfunc = quantize_scalar;
 static float sfstep;
 static float max_quant_limit;
 
-#define GAIN_LUT_SIZE 512
-#define GAIN_LUT_BIAS 256
-/* ISO 14496-3 §8.3.4 scalefactors use quarter-dB steps (1 unit = 2^(1/4) in amplitude).
- * Precomputed 2^(sfac/4) LUT eliminates repeated transcendental powf calls during gain coupling. */
-static float gain_lut[GAIN_LUT_SIZE];
-static float log10_width_sf_lut[128];
-
 #define SF_CHAIN_UNSET INT_MIN
 
 void QuantizeInit(void)
 {
-    int i;
 #if defined(HAVE_SSE2)
     CPUCaps caps = get_cpu_caps();
     if (caps & CPU_CAP_SSE2)
@@ -77,13 +70,7 @@ void QuantizeInit(void)
         qfunc = quantize_scalar;
 
     sfstep = SF_STEP_AMPL;
-    /* Pre-calculate lookup table for 10^(sfac / sfstep) = 2^(sfac / 4) */
-    for (i = -GAIN_LUT_BIAS; i < GAIN_LUT_SIZE - GAIN_LUT_BIAS; i++)
-        gain_lut[i + GAIN_LUT_BIAS] = powf(10.0f, (float)i / sfstep);
-
-    /* Pre-multiply width logarithm by SF_STEP_ENRG (= sfstep / 2) */
-    for (i = 1; i < 128; i++)
-        log10_width_sf_lut[i] = log10f((float)i) * SF_STEP_ENRG;
+    build_quantize_tables();
 
     /* One-time constant: computed in double so the stored float is
      * correctly rounded, at zero runtime cost. */

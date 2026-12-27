@@ -102,6 +102,7 @@ matches a default Meson build:
 | `FAAC_ENCODER_PS` | `encoder-ps` (needs SBR) | 0 |
 | `FAAC_ENCODER_DRC` | `encoder-drc` | 1 |
 | `FAAC_STATS` | `stats` | off |
+| `FAAC_CONST_TABLES` | `const-tables` | off |
 
 To turn a feature off, define its macro as 0 and leave its sources out: `sbr*.c`,
 `resample.c` and `common/sbr_tables.c` for SBR, `drc.c` and `drc_analyzer.c` for DRC.
@@ -495,6 +496,12 @@ not guarantees:
   buffer.
 - Shared tables are separate from the heap. Writable ones are built at first open
   and stay in static storage; measure static storage and stack on your target.
+- `-Dconst-tables=true` stores those tables as constant data instead. That frees
+  about 20 KB of static RAM for about 20 KB more flash, and the first open no longer
+  computes them. Encoding can be slower where flash is. On ESP-IDF, a linker fragment
+  as in [Tables in flash](libfaad.md#tables-in-flash) with `fft:twiddles`,
+  `filtbank:mdct_cos`, `filtbank:mdct_sin` and `filtbank:window_long` keeps the most
+  used ones in RAM (16 KB).
 - Sizes follow pointer width, alignment and options such as `-Dmax-channels`.
 - HE-AAC takes about a fifth more heap than AAC-LC (half-rate core plus SBR
   state), and twice the input buffer.
