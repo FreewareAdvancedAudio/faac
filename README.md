@@ -43,7 +43,10 @@ length, priming delay and output buffer size.
 `faac_encoder_asc` returns the two SDC type 9 audio bytes, including the
 SBR and PS signalling. Set the service text flag when muxing. The frame
 budget includes the leading core CRC and, for HE-AAC, the second CRC and
-extension packed backwards from the end of the frame. Use
+extension packed backwards from the end of the frame. When padding the last
+frame of a superframe, call `faac_encoder_get_info` after encoding and move
+the final `drm_sbr_bits` bits to the new end. The core and SBR can share a
+byte. Insert zero bits between them, preserving both CRCs. Use
 `peak_bit_rate` to budget the whole packet. At very low rates, leave
 room for mandatory side information even on frames with no spectral data.
 Below 40 bytes per frame at the target rate, DRM uses a single SBR envelope.

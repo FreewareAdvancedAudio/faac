@@ -514,6 +514,7 @@ FAACAPI faac_status faac_encoder_get_info(const faac_encoder *encoder, faac_enco
     info.stream_format    = h->drm ? FAAC_STREAM_DRM : h->config.outputFormat == RAW_STREAM ? FAAC_STREAM_RAW :
         h->config.mpegVersion == MPEG2 ? FAAC_STREAM_ADTS_MPEG2 : FAAC_STREAM_ADTS;
     info.encoder_delay    = faacEncoderDelay(h);
+    info.drm_sbr_bits     = h->drm ? (uint32_t)h->rc.sbrBits : 0;
 #if FAAC_DRC_GAINS
     info.drc_profile      = (enum faac_drc_profile)h->config.drcProfile;
     info.drc_ref_level    = h->config.drcRefLevel;

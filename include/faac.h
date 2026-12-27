@@ -335,6 +335,11 @@ typedef struct faac_encoder_info {
     enum faac_drc_profile   drc_profile;      /* DRC profile in effect; off for USAC without
                                                  * encoder-unidrc                                    */
     float                   drc_ref_level;    /* resolved program reference level in LUFS          */
+
+    /* After encode() returns a nonempty DRM packet, this many bits at its
+     * end belong to the reversed SBR extension (including its CRC).
+     * Insert any superframe padding before these bits. Zero without SBR. */
+    uint32_t                drm_sbr_bits;
 } faac_encoder_info;
 
 /*

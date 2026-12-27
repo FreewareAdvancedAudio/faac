@@ -26,6 +26,7 @@ static void check(unsigned rate, unsigned channels)
     assert(faac_encoder_get_info(enc, &info) == FAAC_OK);
     assert(info.stream_format == FAAC_STREAM_DRM);
     assert(info.frame_samples == 960 && info.encoder_delay == 960);
+    assert(info.drm_sbr_bits == 0);
     const uint8_t *sdc;
     uint32_t len;
     assert(faac_encoder_asc(enc, &sdc, &len) == FAAC_OK);
@@ -130,6 +131,8 @@ static void check_he(unsigned core, unsigned channels, int ps, unsigned bitrate)
             continue;
         }
         assert(len <= bitrate * 960 / (core * 8));
+        assert(faac_encoder_get_info(enc, &info) == FAAC_OK);
+        assert(info.drm_sbr_bits > 8 && info.drm_sbr_bits <= (len - 1) * 8);
         uint32_t used, got, flags;
         assert(faad_decode_frame(dec, packet, len, &used, output, sizeof(output), &got, &flags) == FAAD_OK);
         assert(used == len && got == channels * 1920 * sizeof(int16_t));
