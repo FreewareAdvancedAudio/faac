@@ -517,20 +517,40 @@ static void PatchADTSHeader(struct faacEncStruct *hEncoder, BitStream *bs, int f
     }
 }
 
+/* Core and SBR have independent CRCs. The extension grows backwards
+ * from the last byte, leaving alignment and any CBR fill in the middle. */
+static int WriteDrmPacket(faacEncStruct *h, CoderInfo *coder, AACElement *el, BitStream *bs)
+{
+    unsigned obj = h->config.aacObjectType;
+    int bits = WriteDrmFrame(coder, el, CoreChannels(obj, h->numChannels), bs);
+    if (bits < 0) return -1;
+    uint8_t extension[2048];
+    h->rc.sbrBits = 0;
+    if (IsSBR(obj)) {
+        BitStream payload;
+        InitBitStream(&payload, extension + 1, sizeof(extension) - 1);
+        int n = SbrContextGetBits(h->sbrContext, &payload, el, obj);
+        if (n <= 0 || (unsigned)n != payload.currentBit) return -1;
+        extension[0] = drm_crc8(extension + 1, n);
+        h->rc.sbrBits = n + 8;
+        bits += h->rc.sbrBits;
+    }
+    h->rc.stuffedBits = h->rc.resMinBits > bits ? h->rc.resMinBits - bits : 0;
+    bits += h->rc.stuffedBits;
+    unsigned bytes = (bits + 7) / 8;
+    if (bytes > bs->size) return -1;
+    for (int i = 0; i < h->rc.sbrBits; ++i)
+        bs->data[bytes - 1 - i/8] |= ((extension[i/8] >> (7-i%8)) & 1) << (i%8);
+    bs->currentBit = bytes * 8;
+    return bits;
+}
+
 int WriteBitstream(struct faacEncStruct *hEncoder, CoderInfo *coder, AACElement *elems, int nElems, BitStream *bs)
 {
     bs->currentBit = 0;
-    int bits = hEncoder->drm ? WriteDrmFrame(coder, elems, hEncoder->numChannels, bs)
+    int bits = hEncoder->drm ? WriteDrmPacket(hEncoder, coder, elems, bs)
                              : BuildFrame(hEncoder, coder, elems, nElems, bs);
     if (bits < 0) return -1;
-    if (hEncoder->drm) {
-        /* DRM has no fill element. The gap after the spectrum is zero
-         * padding, already cleared by InitBitStream. */
-        int floor = hEncoder->rc.resMinBits;
-        hEncoder->rc.stuffedBits = floor > bits ? floor - bits : 0;
-        bits += hEncoder->rc.stuffedBits;
-        bs->currentBit = bits;
-    }
 
     /* PutBit refuses to write past bs->size, so an oversized frame is cut
      * short, but its size is right for the caller to retry with. */

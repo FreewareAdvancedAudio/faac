@@ -355,14 +355,23 @@ void PsAnalyze(SbrStereo *stereo, PsFrame *fd)
         for (int p = e * 4 / fd->ps_num_env; p < (e + 1) * 4 / fd->ps_num_env; p++)
             for (int k = 0; k < PS_BANDS; k++) {
                 int b = k >> half;
+                /* The narrowest DRM profile groups the upper bands to
+                 * bound the number of large frequency deltas on headers. */
+                if (stereo->iidOnly && b > 3) b = 3;
                 energy[0][b] += stereo->energy[0][p][k];
                 energy[1][b] += stereo->energy[1][p][k];
                 crossReal[b] += stereo->cross[p][k];
                 crossImag[b] += stereo->crossIm[p][k];
             }
         ps_analyze_frame(energy, crossReal, crossImag, &params, bands, phases);
-        fd->enable_icc |= params.enable_icc;
-        fd->enable_phase |= params.enable_phase;
+        /* Reserve room for the carrier in small DRM packets. Repeat
+         * the grouped intensity and omit optional phase and coherence. */
+        if (stereo->iidOnly) {
+            for (int b = 4; b < bands; ++b) params.iid[b] = params.iid[3];
+        } else {
+            fd->enable_icc |= params.enable_icc;
+            fd->enable_phase |= params.enable_phase;
+        }
         memcpy(e ? fd->ps_env2.iid : fd->iid, params.iid, sizeof(params.iid));
         memcpy(e ? fd->ps_env2.icc : fd->icc, params.icc, sizeof(params.icc));
         memcpy(e ? fd->ps_env2.ipd : fd->ipd, params.ipd, sizeof(params.ipd));
@@ -550,8 +559,9 @@ void PsSpectralDownmix(PsCarrier *state, float *left, float *right, float *carri
     /* Two hops at a time share the transform back. */
     for (int offset = 0; offset < n; offset += 512) {
         /* With only the mix in time heard, the last hop has to leave its overlap behind. */
-        bool transform = !state->mixing || state->blend > 0 || offset + 512 == n;
-        for (int hop = 0; hop < 2; hop++) {
+        const int hops = n - offset >= 512 ? 2 : 1;
+        bool transform = !state->mixing || state->blend > 0 || offset + 512 >= n;
+        for (int hop = 0; hop < hops; hop++) {
             float *inputs[2] = {left + offset + 256 * hop, right + offset + 256 * hop};
             /* Pack two real channels into one complex transform. Conjugate
              * symmetry separates their spectra without a second forward FFT. */
@@ -564,10 +574,13 @@ void PsSpectralDownmix(PsCarrier *state, float *left, float *right, float *carri
                 ps_carrier_apart(state, inputs, lf, rf, work, &half[hop]);
         }
         if (transform) {
+            /* A DRM frame can end on an unpaired hop. Leave the imaginary
+             * channel empty without consuming input or advancing history. */
+            if (hops == 1) memset(&half[1], 0, sizeof(half[1]));
             ps_pack_spectra(&half[0], &half[1], work);
             fft(work, lf, FFT_LOGM_LONG);
         }
-        for (int hop = 0; hop < 2; hop++) {
+        for (int hop = 0; hop < hops; hop++) {
             const float *l = left + offset + 256 * hop, *r = right + offset + 256 * hop;
             float *out = lf + 512 * hop;
             for (int i = 0; i < 256; i++) {
@@ -713,6 +726,7 @@ bool PsConfigure(SBRInfo *sbr, bool active, unsigned long bitrate, int rateLimit
         return false;
     memset(sbr->stereo, 0, sizeof(*sbr->stereo));
 #if FAAC_ENCODER_PS
+    sbr->stereo->iidOnly = sbr->singleEnvelope;
     sbr->stereo->numEnv = rateLimited && bitrate <= PS_LOW_RATE_MAX_BITRATE ? 1 : 2;
 #else
     (void)bitrate;
@@ -721,11 +735,11 @@ bool PsConfigure(SBRInfo *sbr, bool active, unsigned long bitrate, int rateLimit
     return true;
 }
 
-void PsMeasureCarrier(SbrStereo *stereo, float *delayed[])
+void PsMeasureCarrier(SbrStereo *stereo, float *delayed[], int samples)
 {
     PsCarrier *state = &stereo->carrier;
     double l, r, cross;
-    ps_stereo_energy(delayed[0], delayed[1], 2 * FRAME_LEN, &l, &r, &cross);
+    ps_stereo_energy(delayed[0], delayed[1], samples, &l, &r, &cross);
     state->smoothL = 0.9 * state->smoothL + l;
     state->smoothR = 0.9 * state->smoothR + r;
     state->smoothCross = 0.9 * state->smoothCross + cross;
@@ -739,6 +753,35 @@ void PsMeasureCarrier(SbrStereo *stereo, float *delayed[])
 #endif
 
 #if FAAC_ENCODER_PS
+void PsCommitDrmCarrier(const SBRInfo *sbr, float *channels[], float *scratch)
+{
+    float *output = channels[0];
+    SbrStereo *st = sbr->stereo;
+    /* Preserve complete FFT hops across 1920-sample frames. Each pair
+     * needs seven hops followed by eight, with half a hop of delay.
+     * The downmix can reuse the right channel once PS analysis is done. */
+    enum { half = PS_DRM_HALF_HOP, hop = 2 * half, frame = 1920 };
+    float *right = channels[1];
+    if (st->pendingInput) {
+        /* Complete the split hop, then process the seven whole hops. */
+        for (int c = 0; c < 2; ++c)
+            memcpy(st->pending[c] + half, channels[c], half * sizeof(float));
+        PsSpectralDownmix(&st->carrier, st->pending[0], st->pending[1], st->pending[0], hop, scratch);
+        PsSpectralDownmix(&st->carrier, output + half, right + half, right + half, frame - half, scratch);
+        memcpy(output, st->pending[0], hop * sizeof(float));
+        memcpy(output + hop, right + half, (frame - hop) * sizeof(float));
+        memcpy(st->pending[0], right + frame - half, half * sizeof(float));
+    } else {
+        /* Start with the buffered mono output (silence at startup). */
+        PsSpectralDownmix(&st->carrier, output, right, right, frame - half, scratch);
+        memcpy(output, st->pending[0], half * sizeof(float));
+        for (int c = 0; c < 2; ++c)
+            memcpy(st->pending[c], channels[c] + frame - half, half * sizeof(float));
+        memcpy(output + half, right, (frame - half) * sizeof(float));
+    }
+    st->pendingInput = !st->pendingInput;
+}
+
 /* Keep dry runs and retries on the preceding access unit's reference. */
 void PsWriteExtension(SBRInfo *sbr, const SbrFrameData *frame, BitStream *bs)
 {

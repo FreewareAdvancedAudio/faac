@@ -58,7 +58,7 @@ typedef struct PsCarrier {
 } PsCarrier;
 
 /* Mixes undelayed channels into the carrier, which may take the place of the left. The
- * length is a multiple of 512; both channels are overwritten. */
+ * length is a multiple of 256; both channels are overwritten. */
 /* The last argument is SHARED_WORK_LEN of scratch. */
 void PsSpectralDownmix(PsCarrier *, float *, float *, float *, int, float *);
 void PsDownmix(float *, const float *, int);
@@ -95,8 +95,8 @@ int PsWrite(const PsFrame *, struct BitStream *, const PsRef *);
 #if FAAC_PARAMETRIC
 /* Allocates the stereo state if the stream needs it; false without memory. */
 bool PsConfigure(struct SBRInfo *, bool, unsigned long, int);
-/* Chooses the mix of a frame from its channels, PS_CARRIER_DELAY samples late. */
-void PsMeasureCarrier(struct SbrStereo *, float *[]);
+/* Chooses the mix of a frame from its channels, after the carrier delay. */
+void PsMeasureCarrier(struct SbrStereo *, float *[], int samples);
 #else
 static inline bool PsConfigure(struct SBRInfo *sbr, bool active, unsigned long bitrate, int rateLimited)
 {
@@ -105,6 +105,8 @@ static inline bool PsConfigure(struct SBRInfo *sbr, bool active, unsigned long b
 }
 #endif
 #if FAAC_ENCODER_PS
+/* Downmix a 1920-sample DRM frame in place using the shared work buffer. */
+void PsCommitDrmCarrier(const struct SBRInfo *, float *[], float *);
 void PsAnalyze(struct SbrStereo *, PsFrame *);
 void PsNoteSilence(struct SbrStereo *, PsFrame *);
 void PsWriteExtension(struct SBRInfo *, const struct SbrFrameData *, struct BitStream *);

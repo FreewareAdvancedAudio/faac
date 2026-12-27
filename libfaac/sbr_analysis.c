@@ -30,7 +30,7 @@ static inline int env_border(const SignalAnalysis *sa, int e, int num_slots)
 {
     if (e == 0) return 0;
     if (e == sa->numEnvelopes) return num_slots;
-    return sa->tEnv[e] * num_slots / SBR_NUM_TIME_SLOTS;
+    return sa->tEnv[e] * 2;
 }
 
 /* How much louder than the slots before it an attack is, and what they hold at least. */
@@ -44,7 +44,7 @@ static inline int env_border(const SignalAnalysis *sa, int e, int num_slots)
 
 /* The time slot where the treble jumps most, on the even grid of envelope
  * borders; 0 if nowhere enough. */
-static int find_attack(float *const fullPtrs[], int nch, const bool *isLfe)
+static int find_attack(float *const fullPtrs[], int nch, const bool *isLfe, int slots)
 {
     float best = SBR_ATTACK_RATIO;
     int attack = 0;
@@ -56,7 +56,7 @@ static int find_attack(float *const fullPtrs[], int nch, const bool *isLfe)
 #endif
         float energy[SBR_SLOTS_BEFORE + SBR_NUM_TIME_SLOTS];
         const float *p = fullPtrs[ch] - SBR_ATTACK_DELAY - SBR_SLOTS_BEFORE * SBR_SLOT_LEN;
-        for (int t = 0; t < SBR_SLOTS_BEFORE + SBR_NUM_TIME_SLOTS; t++, p += SBR_SLOT_LEN) {
+        for (int t = 0; t < SBR_SLOTS_BEFORE + slots; t++, p += SBR_SLOT_LEN) {
             float sum = 0.0f;
             for (int n = 0; n < SBR_SLOT_LEN; n++) {
                 float d = p[n] - 2.0f * p[n - 1] + p[n - 2];
@@ -64,7 +64,7 @@ static int find_attack(float *const fullPtrs[], int nch, const bool *isLfe)
             }
             energy[t] = sum;
         }
-        for (int t = SBR_SLOTS_BEFORE + 1; t < SBR_SLOTS_BEFORE + SBR_NUM_TIME_SLOTS; t++) {
+        for (int t = SBR_SLOTS_BEFORE + 1; t < SBR_SLOTS_BEFORE + slots; t++) {
             int from = max(t - SBR_ATTACK_SLOTS, 0);
             float before = 0.0f;
             for (int i = from; i < t; i++)
@@ -111,15 +111,20 @@ void SbrAnalyze(SignalAnalysis *sa, float *fullPtrs[], int nch, const bool *isLf
     int num_slots = numSamples / SBR_QMF_BANDS_64;
 
     /* The strongest attack of any channel shapes the shared envelope grid. */
-    int attack = find_attack(fullPtrs, nch, isLfe);
+    int slots = num_slots / 2;
+    int attack = sbr && sbr->singleEnvelope ? 0 : find_attack(fullPtrs, nch, isLfe, slots);
     if (attack) {
         attack_grid(sa, attack);
+        sa->tEnv[sa->numEnvelopes] = slots;
     } else {
         int ne = sbr->numEnvFixFix;
         sa->numEnvelopes = ne;
         sa->frameClass = SBR_FRAME_CLASS_FIXFIX;
-        for (int e = 0; e <= ne; e++)
-            sa->tEnv[e] = e * SBR_NUM_TIME_SLOTS / ne;
+        /* FIXFIX uses rounded spacing and a fixed terminal border. */
+        int spacing = (slots + ne / 2) / ne;
+        for (int e = 0; e < ne; e++)
+            sa->tEnv[e] = e * spacing;
+        sa->tEnv[ne] = slots;
     }
 
     /* Slots analyzed per envelope, for power normalization: the multiples of

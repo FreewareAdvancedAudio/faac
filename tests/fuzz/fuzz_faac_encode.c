@@ -204,9 +204,12 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
         /* AAC-LC ASCs carry the channel count directly, or in a PCE for 8 ch
          * and for the PCE layouts. */
         if (info.stream_format == FAAC_STREAM_DRM) {
-            unsigned rate = p.sample_rate == 12000 ? 1 : 3;
-            if (info.frame_samples != 960 || asc_len != 2 || asc[1] ||
-                asc[0] != rate + (p.channels == 2 ? 16 : 0))
+            bool ps = info.object_type == FAAC_OBJ_HE_AAC_V2;
+            bool he = ps || info.object_type == FAAC_OBJ_HE_AAC_V1;
+            unsigned rate = p.sample_rate / (he ? 2 : 1) == 12000 ? 1 : 3;
+            unsigned mode = ps ? 1 : p.channels == 2 ? 2 : 0;
+            if (info.frame_samples != (he ? 1920u : 960u) || asc_len != 2 || asc[1] ||
+                asc[0] != rate + 8 * mode + (he ? 32 : 0))
                 abort();
         } else if (info.object_type == FAAC_OBJ_LC && info.asc_size) {
             AscInfo ai;

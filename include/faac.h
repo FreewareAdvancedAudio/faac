@@ -137,9 +137,9 @@ enum faac_shortctl_mode {
     FAAC_SHORTCTL_MAX = 0x7fffffff
 };
 
-/* Digital Radio Mondiale. LC core at 12 or 24 kHz, one or two channels.
- * Uses long windows without PNS. The application assembles superframes
- * from the individual CRC-prefixed frames returned by the encoder. */
+/* Digital Radio Mondiale. AUTO and LC use 12 or 24 kHz PCM. HE-AAC v1
+ * and v2 take 24 or 48 kHz PCM for the same core rates. PS requires two
+ * inputs. Applications assemble superframes from CRC-prefixed packets. */
 #define FAAC_HAS_DRM 1
 enum faac_stream_format {
     FAAC_STREAM_RAW  = 0,            /* raw AAC frames (needs out-of-band ASC) */
@@ -246,7 +246,7 @@ typedef struct faac_params {
     enum faac_stereo_mode   stereo_mode;
     uint32_t                flags;         /* FAAC_FLAG_*; unknown bits are rejected */
 
-    uint32_t                bit_rate;      /* whole-stream bits/sec; 0 = 64 kbit/s per channel in ABR/CBR, must be 0 in VBR */
+    uint32_t                bit_rate;      /* whole-stream bits/sec; 0 = 64 kbit/s per channel (total for DRM PS) in ABR/CBR, must be 0 in VBR */
     uint32_t                bandwidth;     /* cutoff in Hz; 0 = from bit_rate, the curve's top in VBR (full band above 48 kHz at quality 100 or higher) */
     uint32_t                quality;       /* VBR quality 1..5000, required in VBR; must be 0 in ABR/CBR */
 
@@ -262,7 +262,7 @@ typedef struct faac_params {
      * packet can carry or standard ISO/IEC 14496-3 limits (6144 bits/channel
      * per frame):
      *
-     *     peak_bit_rate = payload_bytes * 8 * sample_rate / 1024
+     *     peak_bit_rate = payload_bytes * 8 * sample_rate / frame_samples
      *
      * Must be >= bit_rate (a peak below the average is
      * unsatisfiable) and <= FAAC_MAX_PEAK_BIT_RATE; open() rejects anything else.
@@ -305,7 +305,7 @@ typedef struct faac_params {
 typedef struct faac_encoder_info {
     uint32_t                struct_size;      /* set by caller to sizeof(faac_encoder_info) */
 
-    uint32_t                frame_samples;    /* samples/channel per full frame (960 DRM, 1024 LC, 2048 HE) */
+    uint32_t                frame_samples;    /* samples/channel per full frame (960/1920 DRM, 1024/2048 otherwise) */
     uint32_t                max_output_bytes; /* upper bound on one encode() call's output          */
     enum faac_object_type   object_type;      /* concrete type in effect (AUTO resolved)            */
     enum faac_stream_format stream_format;    /* resolved format (HE-AAC forces MPEG-4)              */
@@ -321,7 +321,7 @@ typedef struct faac_encoder_info {
      * SBR decoder delay, which decoders add themselves. */
     uint32_t                encoder_delay;
 
-    /* AudioSpecificConfig for raw streams and containers, valid as soon as
+    /* SDC type 9 audio bytes for DRM, AudioSpecificConfig otherwise. Valid as soon as
      * open() returns; copy the bytes if they are needed after this struct.
      * Up to 14 bytes: the eight-channel PCE and the HE-AAC extension add to
      * the 2 to 7 bytes of the other layouts. ADTS MPEG-2 has none (asc_size

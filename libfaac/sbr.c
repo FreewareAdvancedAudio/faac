@@ -337,10 +337,15 @@ unsigned int SbrContextGetXOverBandwidth(SBRContext *sbrCtx)
                            (2 * SBR_QMF_BANDS_64));
 }
 
-int SbrContextUpdateConfig(SBRContext *sCtx, int channels, unsigned long bitrate, int aacObjectType, int rateLimited, bool usac)
+int SbrContextUpdateConfig(SBRContext *sCtx, int channels, unsigned long bitrate, int aacObjectType, int rateLimited, bool usac, bool drm)
 {
     sCtx->sbrInfo = SbrInit(channels, sCtx->fullSampleRate, bitrate, rateLimited, usac);
     if (!sCtx->sbrInfo) return 0;
+    sCtx->sbrInfo->drm = drm;
+    /* With fewer than 40 bytes per DRM frame, a four-envelope attack
+     * grid can exhaust the packet before any core data is written. */
+    sCtx->sbrInfo->singleEnvelope = drm && rateLimited &&
+        (uint64_t)bitrate * 1920 < 320 * sCtx->fullSampleRate;
     for (int i = 0; i < SBR_FRAME_FIFO; i++)
         sbr_note_layout(sCtx->sbrInfo, sCtx->frameFIFO[i]);
     return PsConfigure(sCtx->sbrInfo, IsPS(aacObjectType), bitrate, rateLimited);
@@ -350,6 +355,7 @@ void SbrContextProcessFrame(SBRContext *sCtx, int numChannels, const bool *isLfe
 {
     unsigned int channel;
     Resampler *rs = sCtx->resampler;
+    int samples = sCtx->sbrInfo->drm ? 1920 : 2 * FRAME_LEN;
     float *fullPtrs[MAX_CHANNELS];
 
     /* SbrEncode quantizes into the new head; SbrWrite (via SbrContextGetBits)
@@ -379,39 +385,45 @@ void SbrContextProcessFrame(SBRContext *sCtx, int numChannels, const bool *isLfe
             fullPtrs[channel] = fullRate;
             /* Final partial frame: silence-pad the unfilled full-rate tail to
              * prevent the resampler from consuming stale data. */
-            if (realPerCh < 2 * FRAME_LEN)
-                memset(fullRate + realPerCh, 0, (2 * FRAME_LEN - realPerCh) * sizeof(float));
+            if (realPerCh < samples)
+                memset(fullRate + realPerCh, 0, (samples - realPerCh) * sizeof(float));
             heHalfRate[channel] = rs->halfRate[channel];
         }
 
         /* Always the full padded frame, never [0, realPerCh): the grid unconditionally
-         * claims SBR_NUM_TIME_SLOTS, so normalizing a short frame over fewer slots
+         * claims the full frame, so normalizing a short frame over fewer slots
          * would inflate its levels, and the QMF-overlap save below reads the last
          * SBR_QMF_OVL_LEN_64 samples -- behind the buffer for a short frame. */
         float *analyzed[MAX_CHANNELS];
-        int delay = PsIsActive(sCtx->sbrInfo) ? PS_CARRIER_DELAY : 0;
+        int delay = PsIsActive(sCtx->sbrInfo) ?
+            PsCarrierDelay(sCtx->sbrInfo->drm) : 0;
         for (channel = 0; channel < (unsigned int)numChannels; channel++)
             analyzed[channel] = fullPtrs[channel] - delay;
 #if FAAC_PARAMETRIC
-        if (delay) PsMeasureCarrier(sCtx->sbrInfo->stereo, analyzed);
+        if (delay) PsMeasureCarrier(sCtx->sbrInfo->stereo, analyzed, samples);
 #endif
-        SbrAnalyze(sCtx->signalAnalysis, analyzed, numChannels, isLfe, 2 * FRAME_LEN, sCtx->sbrInfo, work);
-        SbrEncode(sCtx->sbrInfo, fullPtrs, numChannels, isLfe, 2 * FRAME_LEN, sCtx->signalAnalysis, fd);
+        SbrAnalyze(sCtx->signalAnalysis, analyzed, numChannels, isLfe, samples, sCtx->sbrInfo, work);
+        SbrEncode(sCtx->sbrInfo, fullPtrs, numChannels, isLfe, samples, sCtx->signalAnalysis, fd);
 #if FAAC_PARAMETRIC
         /* The core codes the carrier in place of the left channel. */
         if (PsIsActive(sCtx->sbrInfo)) {
-            PsSpectralDownmix(&sCtx->sbrInfo->stereo->carrier, fullPtrs[0], fullPtrs[1],
-                              fullPtrs[0], 2 * FRAME_LEN, work);
+#if FAAC_ENCODER_PS
+            if (sCtx->sbrInfo->drm)
+                PsCommitDrmCarrier(sCtx->sbrInfo, fullPtrs, work);
+            else
+#endif
+                PsSpectralDownmix(&sCtx->sbrInfo->stereo->carrier, fullPtrs[0], fullPtrs[1],
+                                  fullPtrs[0], samples, work);
 #if FAAC_ENCODER_USAC
             /* USAC decoders expect the pair's energy in the carrier, not its mean. */
             if (SbrIsUsac(sCtx->sbrInfo))
-                for (int i = 0; i < 2 * FRAME_LEN; i++)
+                for (int i = 0; i < samples; i++)
                     fullPtrs[0][i] *= (float)M_SQRT2;
 #endif
         }
 #endif
         /* Dual-rate decimation: produces the halved-rate core signal. */
-        Resample(rs, 2 * FRAME_LEN, work);
+        Resample(rs, samples, work);
     }
 #if FAAC_ENCODER_USAC && FAAC_PARAMETRIC
     if (PsIsActive(sCtx->sbrInfo) && SbrIsUsac(sCtx->sbrInfo)) {
@@ -571,7 +583,7 @@ void SbrEncode(SBRInfo *sbr, float *timeDomain[MAX_CHANNELS], int numChannels, c
 #if MAX_CHANNELS < 6
     (void)isLfe;
 #endif
-    int kept = SBR_QMF_HIST_LEN + (PsIsActive(sbr) ? PS_CARRIER_DELAY : 0);
+    int kept = SBR_QMF_HIST_LEN + (PsIsActive(sbr) ? PsCarrierDelay(sbr->drm) : 0);
     for (int ch = 0; ch < numChannels; ch++)
 #if MAX_CHANNELS >= 6
         if (!isLfe[ch])

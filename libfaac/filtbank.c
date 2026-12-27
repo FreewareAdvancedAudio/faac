@@ -34,7 +34,8 @@ static unsigned int inputHistory(const faacEncStruct *hEncoder)
 {
     if (!IsSBR(hEncoder->config.aacObjectType))
         return 0;
-    return SBR_QMF_HIST_LEN + (IsPS(hEncoder->config.aacObjectType) ? PS_CARRIER_DELAY : 0);
+    unsigned delay = PsCarrierDelay(hEncoder->drm);
+    return SBR_QMF_HIST_LEN + (IsPS(hEncoder->config.aacObjectType) ? delay : 0);
 }
 
 int FilterBankInit(faacEncStruct* hEncoder)

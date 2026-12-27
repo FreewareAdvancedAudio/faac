@@ -78,8 +78,12 @@ static unsigned int rate_mode_to_core(enum faac_rate_control mode)
 /* ABR and CBR default to 64 kbit/s for every channel; VBR carries no rate. */
 static uint64_t resolved_bit_rate(const faac_params *p)
 {
-    return p->rate_control == FAAC_RC_VBR ? 0 :
-        (p->bit_rate ? p->bit_rate : (uint64_t)64000u * p->channels);
+    if (p->rate_control == FAAC_RC_VBR) return 0;
+    if (p->bit_rate) return p->bit_rate;
+    /* PS carries both inputs in one core channel. */
+    unsigned channels = p->stream_format == FAAC_STREAM_DRM ?
+        CoreChannels(p->object_type, p->channels) : p->channels;
+    return (uint64_t)64000u * channels;
 }
 
 /* faac_encoder* and faacEncHandle are the same underlying object. */
@@ -214,9 +218,12 @@ static faac_status validate_params(const faac_params *p, uint64_t *bit_rate_per_
     }
     switch (p->stream_format) {
         case FAAC_STREAM_DRM:
-            if ((p->sample_rate != 12000 && p->sample_rate != 24000) ||
-                p->channels > 2 || (p->object_type != FAAC_OBJ_LC && p->object_type != FAAC_OBJ_AUTO) ||
-                p->short_control == FAAC_SHORTCTL_NOLONG || p->drc_profile != FAAC_DRC_OFF)
+            /* The API always takes the PCM rate. Type 9 signals the core rate. */
+            if (IsSBR(p->object_type) ? (p->sample_rate != 24000 && p->sample_rate != 48000)
+                                      : (p->sample_rate != 12000 && p->sample_rate != 24000))
+                return FAAC_ERR_UNSUPPORTED;
+            if (p->channels > 2 || p->short_control == FAAC_SHORTCTL_NOLONG ||
+                p->drc_profile != FAAC_DRC_OFF)
                 return FAAC_ERR_UNSUPPORTED;
             break;
         case FAAC_STREAM_RAW: case FAAC_STREAM_ADTS: case FAAC_STREAM_ADTS_MPEG2: break;
@@ -267,7 +274,11 @@ static faac_status validate_params(const faac_params *p, uint64_t *bit_rate_per_
     case FAAC_RC_CBR:
         if (p->quality || !*bit_rate_per_channel)
             return FAAC_ERR_INVALID_ARGUMENT;
-        if (*bit_rate_per_channel > MaxBitrate(p->sample_rate, p->stream_format == FAAC_STREAM_DRM ? 960 : FRAME_LEN))
+        if (p->stream_format == FAAC_STREAM_DRM) {
+            unsigned core = IsSBR(p->object_type) ? p->sample_rate / 2 : p->sample_rate;
+            if (CoreBitrate(p->object_type, *bit_rate_per_channel) > MaxBitrate(core, 960))
+                return FAAC_ERR_INVALID_ARGUMENT;
+        } else if (*bit_rate_per_channel > MaxBitrate(p->sample_rate, FRAME_LEN))
             return FAAC_ERR_INVALID_ARGUMENT;
         break;
     default:
@@ -347,7 +358,7 @@ FAACAPI faac_status faac_encoder_open(const faac_params *caller, faac_encoder **
     cfg->shortctl      = (int)config->short_control;
     cfg->usePns        = (config->flags & FAAC_FLAG_PNS) ? 1 : 0;
     if (h->drm) {
-        cfg->aacObjectType = LOW;
+        if (cfg->aacObjectType == AUTO) cfg->aacObjectType = LOW;
         cfg->shortctl = SHORTCTL_NOSHORT;
         cfg->usePns = 0;
     }
@@ -447,7 +458,7 @@ FAACAPI faac_status faac_encoder_close(faac_encoder **encoder)
  * rate, plus the half-band downsampler's FIR group delay, plus the one sample
  * the input FIFO is primed with to make the count even. The SBR decoder's QMF
  * delay is excluded from priming; decoders add it themselves when trimming.
- * PS adds one 256-sample hop of spectral-carrier overlap. */
+ * PS adds carrier overlap and, for DRM, half a hop of buffering. */
 static uint32_t faacEncoderDelay(const faacEncStruct *h)
 {
 #if FAAC_ENCODER_USAC
@@ -458,10 +469,10 @@ static uint32_t faacEncoderDelay(const faacEncStruct *h)
             + (IsPS(h->config.aacObjectType) ? 256 : 0);
 #endif
     if (IsPS(h->config.aacObjectType))
-        return 2 * FRAME_LEN + RESAMPLE_FILTER_LEN / 2 + 1 + 256;
+        return faacFrameSamples(h) + RESAMPLE_FILTER_LEN / 2 + 1 + PsCarrierDelay(h->drm);
     switch (h->config.aacObjectType) {
         case LOW:   return faacFrameSamples(h);
-        case HE_V1: return 2 * FRAME_LEN + RESAMPLE_FILTER_LEN / 2 + 1;
+        case HE_V1: return faacFrameSamples(h) + RESAMPLE_FILTER_LEN / 2 + 1;
     }
     assert(0 && "faacEncoderDelay: unhandled aacObjectType");
     return FRAME_LEN;

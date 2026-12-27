@@ -24,15 +24,35 @@ codec packet starts with the frame's CRC byte followed by the AAC payload.
   fails decoding. A damaged SBR extension can yield core audio with
   `FAAD_FRAME_DEGRADED`.
 * For transmission, check `FAAC_LIB_DRM` and set `FAAC_STREAM_DRM` in
-  `faac_params`. Use a 12000 or 24000 Hz sample rate and one or two channels.
-  The encoder uses the LC core with long windows, 960 samples per channel,
-  and no PNS, SBR or PS. The bit budget includes the CRC. Set
-  `peak_bit_rate` to cap each frame. In this mode `faac_encoder_asc` returns
-  the two SDC audio bytes. Set any service-specific text flag when muxing.
+  `faac_params`. Pass the PCM rate in `sample_rate` and choose `object_type`
+  from the table below. `FAAC_OBJ_AUTO` retains LC for DRM. All profiles use
+  a 960-sample core with long windows and no PNS.
+
+| Encoder object type | Input channels | PCM rate (Hz) | Samples per channel per call | SDC core rate (Hz) |
+| --- | --- | --- | --- | --- |
+| `FAAC_OBJ_LC` | 1 or 2 | 12000 or 24000 | 960 | 12000 or 24000 |
+| `FAAC_OBJ_HE_AAC_V1` | 1 or 2 | 24000 or 48000 | 1920 | 12000 or 24000 |
+| `FAAC_OBJ_HE_AAC_V2` | 2 | 24000 or 48000 | 1920 | 12000 or 24000 |
+
+HE-AAC v1 requires `encoder-sbr` (on by default). For HE-AAC v2, also
+enable `-Dencoder-ps=true`. Pass both interleaved channels for PS. The
+encoder generates a mono core and stereo parameters. Check the return
+value of `faac_encoder_open` and query `faac_encoder_get_info` for frame
+length, priming delay and output buffer size.
+
+`faac_encoder_asc` returns the two SDC type 9 audio bytes, including the
+SBR and PS signalling. Set the service text flag when muxing. The frame
+budget includes the leading core CRC and, for HE-AAC, the second CRC and
+extension packed backwards from the end of the frame. Use
+`peak_bit_rate` to budget the whole packet. At very low rates, leave
+room for mandatory side information even on frames with no spectral data.
+Below 40 bytes per frame at the target rate, DRM uses a single SBR envelope.
+PS then uses intensity cues with grouped upper bands and omits the optional
+phase and coherence parameters to leave more room for the audio core.
 
 Run `meson test -C build test_unit_faad_drm test_integration_drm_roundtrip`
-with the default codec features to check independent frame vectors and a
-complete encode/decode cycle at both rates.
+to check independent frame vectors and the enabled profiles at both rates.
+The PS test requires both encoder and decoder PS support.
 
 ## Command-line Tools
 

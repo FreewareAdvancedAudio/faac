@@ -155,7 +155,9 @@ int faacEncGetDecoderSpecificInfo(faacEncHandle hpEncoder, unsigned char *buf)
     if (hEncoder == NULL || buf == NULL)
         return -1;
     if (hEncoder->drm) {
-        buf[0] = (hEncoder->sampleRate == 12000 ? 1 : 3) | (hEncoder->numChannels == 2 ? 16 : 0);
+        unsigned obj = hEncoder->config.aacObjectType;
+        unsigned mode = IsPS(obj) ? 1 : hEncoder->numChannels == 2 ? 2 : 0;
+        buf[0] = (hEncoder->sampleRate == 12000 ? 1 : 3) | (mode << 3) | (IsSBR(obj) ? 32 : 0);
         buf[1] = 0;
         return 2;
     }
@@ -250,7 +252,7 @@ int faacEncApplyConfig(faacEncStruct* hEncoder)
 #endif
     }
 
-    if (IsSBR(hEncoder->config.aacObjectType)
+    if (!hEncoder->drm && IsSBR(hEncoder->config.aacObjectType)
         && hEncoder->sampleRate < HE_MIN_SAMPLE_RATE)
         return 0;
 
@@ -383,7 +385,7 @@ int faacEncApplyConfig(faacEncStruct* hEncoder)
         unsigned long sbr_bitrate = hEncoder->config.bitRate ? (hEncoder->config.bitRate * hEncoder->numChannels) : ((unsigned long)hEncoder->config.quantqual * 1280);
         if (!SbrContextUpdateConfig(sCtx, hEncoder->numChannels, sbr_bitrate,
                                     hEncoder->config.aacObjectType, hEncoder->config.bitRate != 0,
-                                    usac))
+                                    usac, hEncoder->drm))
             return -1;
         /* kx * Fs / (2*64): each QMF band is Fs/(2*SBR_QMF_BANDS_64) Hz wide.
          * Matching core bandwidth to the SBR crossover avoids a gap or overlap. */
@@ -786,6 +788,12 @@ static void RestorePassState(faacEncStruct *hEncoder, CoderInfo *coderInfo,
                MAX_SCFAC_BANDS * sizeof(int));
         coderInfo[channel].sfbn = sfbnSnap[channel];
         coderInfo[channel].zeroFrom = zeroFrom;
+        if (hEncoder->drm && !zeroFrom) {
+            /* The last retry has no spectral lines. Its channel headers
+             * need neither empty sections nor a filter for those lines. */
+            coderInfo[channel].sfbn = 0;
+            coderInfo[channel].tnsInfo.tnsDataPresent = 0;
+        }
     }
 }
 
@@ -804,7 +812,7 @@ static int encodeFrame(faacEncStruct *hEncoder, int flushing, unsigned char *out
      * sections; the frequency resolution they buy loses to the bits.
      * PS concentrates the core bits in mono; forcing short windows in VBR
      * loses quality even at the bottom of its reachable bitrate range. */
-    bool shortOnly = IsSBR(hEncoder->config.aacObjectType)
+    bool shortOnly = !hEncoder->drm && IsSBR(hEncoder->config.aacObjectType)
         && (hEncoder->config.bitRate
             ? CoreBitrate(hEncoder->config.aacObjectType, hEncoder->config.bitRate) < HE_SHORT_ONLY_BITRATE
             : !IsPS(hEncoder->config.aacObjectType)

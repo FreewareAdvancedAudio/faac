@@ -144,8 +144,8 @@ int faacEncApplyConfig(faacEncStruct* hEncoder);
  * needs two FRAME_LENs of input to emit one frame at the full rate; LC needs one. */
 static inline unsigned int faacFrameSamples(const faacEncStruct *hEncoder)
 {
-    if (hEncoder->drm) return 960;
-    return (IsSBR(hEncoder->config.aacObjectType)) ? 2 * FRAME_LEN : FRAME_LEN;
+    unsigned core = hEncoder->drm ? 960 : FRAME_LEN;
+    return IsSBR(hEncoder->config.aacObjectType) ? 2 * core : core;
 }
 
 #ifdef __cplusplus
