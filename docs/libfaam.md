@@ -308,7 +308,8 @@ Notes:
 
 ### Allocation and ownership
 
-Open owns every instance allocation and close releases it.
+Open owns every instance allocation and close releases it. The library has no static
+lookup tables, so the `const-tables` option does not affect it.
 
 - Muxer handles, tracks, fragment indexes and oversized codec configs are separate
   blocks.

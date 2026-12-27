@@ -101,6 +101,13 @@ jobs:
               options: -Dencoder=false,
             }
           - {
+              name: Linux GCC (const tables),
+              os: ubuntu-latest,
+              compiler: gcc,
+              shell: bash,
+              options: -Dconst-tables=true -Dencoder-ps=true,
+            }
+          - {
               name: Linux GCC (DAB disabled),
               os: ubuntu-latest,
               compiler: gcc,

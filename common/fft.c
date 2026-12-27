@@ -15,72 +15,12 @@
 
 #include "common_symbols.h"
 
-#include <math.h>
-
 #include "fft.h"
-
-/* Double-precision pi, for one-time twiddle-table generation where the extra
- * precision is free -- this runs once, never in the per-sample hot path. */
-#ifndef M_PI_DOUBLE
-#define M_PI_DOUBLE 3.14159265358979323846
-#endif
-
-/* Radix-4 twiddles laid out in the order the butterflies consume them: stage
- * by stage, six floats per butterfly (W^j, W^2j, W^3j as cos, -sin). One
- * unit-stride stream instead of three gathers keeps the kernel's inner loop
- * inside the register file. Built once per process and read-only afterwards,
- * so every handle shares them. */
-
-/* Butterflies per transform: n/4 + n/16 + ... over the radix-4 stages. */
-#ifndef FAAD_DISABLE_DAB
-#define TW_5     (8 + 2)
-#else
-#define TW_5     0
-#endif
-#define TW_SHORT (16 + 4 + 1)
-#define TW_LONG  (128 + 32 + 8 + 2)
-
-#ifndef FAAD_DISABLE_DAB
-#define TW_OFFSET(logm) (6 * ((logm) == FFT_LOGM_5 ? 0 : ((logm) == FFT_LOGM_SHORT ? TW_5 : (TW_5 + TW_SHORT))))
-#else
-#define TW_OFFSET(logm) (6 * ((logm) == FFT_LOGM_SHORT ? 0 : TW_SHORT))
-#endif
-
-static fftfloat twiddles[6 * (TW_5 + TW_SHORT + TW_LONG)];
+#include "fft_tables.h"
 
 void fft_init(void)
 {
-#ifndef FAAD_DISABLE_DAB
-    static const unsigned char logms[3] = { FFT_LOGM_5, FFT_LOGM_SHORT, FFT_LOGM_LONG };
-    int num_logms = 3;
-#else
-    static const unsigned char logms[2] = { FFT_LOGM_SHORT, FFT_LOGM_LONG };
-    int num_logms = 2;
-#endif
-    int t;
-
-    for (t = 0; t < num_logms; t++)
-    {
-        int logm = logms[t];
-        int size = 1 << logm;
-        fftfloat *tw = twiddles + TW_OFFSET(logm);
-        int n2, i;
-
-        for (n2 = size >> 2; n2 >= 1; n2 >>= 2)
-        {
-            /* stage twiddle W_N^(j*size/(4*n2)) = exp(-2*pi*i*j/(4*n2)) */
-            for (i = 0; i < n2; i++)
-            {
-                int m;
-                for (m = 1; m <= 3; m++)
-                {
-                    double theta = 2.0 * M_PI_DOUBLE * (double)(m * i) / (double)(4 * n2);
-                    *tw++ = (fftfloat)cos(theta);
-                    *tw++ = (fftfloat)-sin(theta);
-                }
-            }
-        }
-    }
+    build_twiddles();
 }
 
 
@@ -100,22 +40,25 @@ void fft_init(void)
 /* Stage 0: a single sub-transform, so the twiddle changes every butterfly
  * and the four outputs of butterfly j are adjacent at 4j. j=0's identity
  * twiddle isn't special-cased: one butterfly in n/4 isn't worth a second
- * copy of the loop body. */
+ * copy of the loop body. Passing n/16 lets the vectorizer see the trip count
+ * is a multiple of four and skip the epilogue. */
 static void radix4_first_stage(
     const float * restrict sr,
     const float * restrict si,
     float * restrict dr,
     float * restrict di,
-    int n4,
-    const fftfloat * restrict tw)
+    int n16,
+    int step)
 {
+    const int n4 = 4 * n16;
+    const fftfloat *tw = twiddles;
     int j;
 
-    for (j = 0; j < n4; j++)
+    for (j = 0; j < n4; j++, tw += step)
     {
-        const float c1 = tw[6 * j],     s1 = tw[6 * j + 1];
-        const float c2 = tw[6 * j + 2], s2 = tw[6 * j + 3];
-        const float c3 = tw[6 * j + 4], s3 = tw[6 * j + 5];
+        const float c1 = tw[0],     s1 = tw[1];
+        const float c2 = tw[2], s2 = tw[3];
+        const float c3 = tw[4], s3 = tw[5];
         float * restrict o = dr + 4 * j;
         float * restrict p = di + 4 * j;
 
@@ -192,13 +135,14 @@ static void radix4_stage(
     float * restrict di,
     int n4,
     int B4,
-    const fftfloat * restrict tw)
+    int step)
 {
     const int B = 4 * B4;
+    const fftfloat *tw = twiddles;
     int n2 = n4 / B;
     int j;
 
-    for (j = 0; j < n2; j++, tw += 6, sr += B, si += B, dr += 4 * B, di += 4 * B)
+    for (j = 0; j < n2; j++, tw += step * B, sr += B, si += B, dr += 4 * B, di += 4 * B)
         radix4_butterflies(sr, si, n4, dr, di, dr + B, di + B,
                            dr + 2 * B, di + 2 * B, dr + 3 * B, di + 3 * B,
                            B, tw);
@@ -225,21 +169,19 @@ static void radix2_stage(
 
 void fft(float * restrict x, float * restrict y, int logm)
 {
-    const fftfloat *tw = twiddles + TW_OFFSET(logm);
     int n = 1 << logm;
     int n4 = n >> 2;
+    int step = 6 * (TW_LONG / n4); /* between the twiddles of two butterflies */
     float *src = y, *dst = x;
     int B4;
 
     /* Stages ping-pong x -> y -> x ...; both sizes take an odd number of
      * them, so the result lands in y. */
-    radix4_first_stage(x, x + n, y, y + n, n4, tw);
-    tw += 6 * n4;
+    radix4_first_stage(x, x + n, y, y + n, n4 >> 2, step);
     for (B4 = 1; 4 * B4 <= n4; B4 *= 4)
     {
         float *t;
-        radix4_stage(src, src + n, dst, dst + n, n4, B4, tw);
-        tw += 6 * (n4 / (4 * B4));
+        radix4_stage(src, src + n, dst, dst + n, n4, B4, step);
         t = src; src = dst; dst = t;
     }
     /* Odd logm stops at 4*B4 = n/2 sub-transforms of length 2, whose two

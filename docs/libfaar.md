@@ -52,7 +52,10 @@ cc -std=c11 -Wall -Wextra app.c -o app $(pkg-config --cflags --libs faar)
 
 Filter coefficients and FFT twiddles are always computed in double at setup. The
 FFT engine keeps no static tables: each handle allocates its own twiddles, and
-float High adds per-handle expansion FFT workspaces.
+float High adds per-handle expansion FFT workspaces. The `const-tables` option
+therefore does not apply here: the filters depend on the sample rates and the preset.
+To save memory, choose Fast, or share one [filter design](#reusing-a-filter-design)
+between streams.
 
 ### Without Meson
 

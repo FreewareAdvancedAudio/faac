@@ -133,3 +133,11 @@ option('test-timeout-multiplier',
     min: 0,
     max: 1000,
     value: 0)
+
+# Off, libfaac and libfaad compute their larger lookup tables at the first open,
+# which keeps the binaries small. On, the tables are constant data: more flash,
+# but almost no static RAM. Meant for microcontrollers.
+option('const-tables',
+    description: 'Store the lookup tables of libfaac and libfaad as constant data (more flash, less static RAM)',
+    type: 'boolean',
+    value: false)

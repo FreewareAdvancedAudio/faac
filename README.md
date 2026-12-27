@@ -48,6 +48,7 @@ How the tests are organised, and how to run them on other architectures, is in
 
 | Option | Default | Description |
 |--------|---------|-------------|
+| `const-tables` | false | Store the lookup tables of `libfaac` and `libfaad` as constant data instead of computing them at the first open: about 20 to 60 KB less static RAM per library for about 20 to 40 KB more flash |
 | `decoder` | true | Build `libfaad` and the `faad` frontend |
 | `decoder-dab` | true | Digital Audio Broadcasting (960/120 frame length) support in `libfaad` |
 | `decoder-drc` | true | Dynamic range control support in `libfaad` |
