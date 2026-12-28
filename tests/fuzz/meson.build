@@ -60,6 +60,8 @@ harnesses = [
      'inc': ['../../libfaad']},
     {'name': 'faad_raw960', 'libs': ['faad'],
      'inc': ['../../libfaad']},
+    {'name': 'faad_elements', 'libs': ['faad'],
+     'inc': ['../../libfaad/tests'], 'max_len': 1024},
     {'name': 'faac_encode', 'libs': ['faac'],
      'inc': ['../../libfaac'], 'max_len': 70000},
     {'name': 'faac_faad_pce', 'libs': ['faac', 'faad'],

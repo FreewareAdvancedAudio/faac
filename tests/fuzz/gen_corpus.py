@@ -14,7 +14,7 @@ stamp = Path(sys.argv[2])
 faac = sys.argv[3] if len(sys.argv) > 3 else None
 max_channels = int(sys.argv[4]) if len(sys.argv) > 4 else 2
 
-names = ['faad_adts', 'faad_raw960', 'faac_encode', 'faac_faad_pce',
+names = ['faad_adts', 'faad_elements', 'faad_raw960', 'faac_encode', 'faac_faad_pce',
          'faam_demux', 'faam_tags', 'faam_roundtrip', 'faam_annexb',
          'faad_mp4', 'frontend_wav', 'frontend_adts_header', 'faar_resampler']
 for n in names:
@@ -155,6 +155,11 @@ if faac:
             put('faad_adts', 'pce8_adts', (pce / 'pce8_adts').read_bytes())
             put('faad_raw960', 'pce8_raw960',
                 (pce / 'pce8_raw960').read_bytes())
+
+# A 5.1 frame, then a mono one, each behind its program config element.
+surround, mono = bytes([0, 5, 0x2b, 0, 1, 9, 3, 7]), bytes([0, 5, 1, 0, 7])
+put('faad_elements', 'surround', b'\x00' + surround * 2)
+put('faad_elements', 'switch', b'\x00' + surround + mono + surround)
 
 # libFuzzer and the replay driver both need a non-empty directory.
 for n in names:
