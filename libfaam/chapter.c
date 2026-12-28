@@ -401,16 +401,8 @@ static faam_status locate(const faam_io *io, const faam_atom_ref *moov, chap_loc
     return FAAM_OK;
 }
 
-/* Footprint: inlined at -O3, these push LTO into duplicating far larger code. At -Os, or with
- * their single caller when fragments are compiled out, inlining is smaller. */
-#if FAAM_MUXER_FRAGMENTED && defined(__GNUC__) && !defined(__OPTIMIZE_SIZE__)
-#define ONE_COPY __attribute__((noinline))
-#else
-#define ONE_COPY
-#endif
-
 /* The chap target gets overwritten or erased, so it must be a text track of its own. */
-static ONE_COPY faam_status check_target(const faam_io *io, const chap_loc *loc)
+static faam_status check_target(const faam_io *io, const chap_loc *loc)
 {
     if (loc->has_chap && !loc->chap_id) return FAAM_ERR_UNSUPPORTED;
     if (!loc->ctrak.size) return FAAM_OK;
@@ -738,7 +730,7 @@ static faam_status reserve_track_id(const faam_io *io, uint32_t track_id)
 
 /* Everything that can reject the file is checked before the first write, so a container the
  * edit cannot extend is left as it was. */
-static ONE_COPY faam_status preflight(const faam_io *io, const faam_atom_ref *moov, bool offsets_move,
+static faam_status preflight(const faam_io *io, const faam_atom_ref *moov, bool offsets_move,
                              uint64_t file_size, const chap_loc *loc)
 {
     faam_status st = faam_atom_offsets_check(io, moov, offsets_move, file_size);
