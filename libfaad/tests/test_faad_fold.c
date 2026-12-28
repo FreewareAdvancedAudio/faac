@@ -392,6 +392,44 @@ static void check_carried_count(bool pce)
     faad_decoder_close(&dec);
 }
 
+/* A second PCE takes channels away behind an element of the first layout: the
+ * back pair, which the new one does not have, or the centre, which it has. The
+ * frame is damaged, and the next one plays. The sanitizers watch the buffers. */
+static void check_late_pce(bool pair)
+{
+    static float pcm[2 * N * 8];
+    faad_config cfg = float_config(FAAD_STREAM_ADTS, FAAD_DOWNMIX_MONO);
+    faad_decoder *dec = NULL;
+    FT_REQUIRE(faad_decoder_open(&cfg, NULL, 0, &dec) == FAAD_OK);
+    for (uint32_t f = 0; f < 2; f++) {
+        bitwriter w = { .bits = 0 };
+        uint32_t flags = 0;
+        put_adts_begin(&w, 0);
+        put_pce_5_1(&w);
+        if (f == 0) {
+            if (pair) {
+                put(&w, ID_CPE, 3);
+                put(&w, 1, 4);
+                put(&w, 0, 1);
+                put_ics(&w, f, 3, GAIN);
+                put_ics(&w, f, 4, GAIN);
+                put_pce_mono(&w);
+            }
+            put(&w, ID_SCE, 3);
+            put(&w, 0, 4);
+            put_ics(&w, f, 0, GAIN);
+            if (!pair) put_pce_mono(&w);
+            if (sbr) put_sbr(&w, 0, 1);
+        } else {
+            put_elements(&w, &layouts[1], f, GAIN);
+        }
+        put(&w, ID_END, 3);
+        FT_REQUIRE(decode(dec, &w, put_adts_end(&w), pcm, &flags) == out_len());
+        if (lib.max_channels < 6) FT_CHECK_INT(!!(flags & FAAD_FRAME_CONCEALED), f == 0);
+    }
+    faad_decoder_close(&dec);
+}
+
 static void check_layouts(void)
 {
     decode_channels();
@@ -439,6 +477,8 @@ int main(void)
         for (int k = 0; k < 4; k++) check_switch(k & 1, k & 2);
         check_carried_count(false);
         check_carried_count(true);
+        check_late_pce(false);
+        check_late_pce(true);
         check_count(0);
         check_count(1);
     }

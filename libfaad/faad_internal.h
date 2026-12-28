@@ -629,7 +629,7 @@ void apply_is_stereo(CPEInfo *cpe, float *spec_l, float *spec_r);
 void apply_tns(ICSInfo *ics, float *spec);
 void imdct_and_window(struct faad_decoder *dec, uint32_t ch, uint8_t window_sequence, uint8_t window_shape, float *spec, float *out_pcm);
 
-faad_status decode_pce(BitReader *bs, struct faad_decoder *dec);
+faad_status decode_pce(BitReader *bs, struct faad_decoder *dec, bool keep_layout);
 /* A PCE with the speaker heights of its comment applied to its elements. */
 bool parse_pce(asc_bitreader *br, AscPce *pce);
 #if MAX_CHANNELS >= 3

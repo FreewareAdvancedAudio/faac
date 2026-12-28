@@ -82,7 +82,7 @@ static faad_status decode_section_data(BitReader *bs, ICSInfo *ics)
     return FAAD_OK;
 }
 
-faad_status decode_pce(BitReader *bs, struct faad_decoder *dec)
+faad_status decode_pce(BitReader *bs, struct faad_decoder *dec, bool keep_layout)
 {
     uint32_t start = bits_get_consumed(bs);
     asc_bitreader br = { bs->buffer, bs->len * 8, start };
@@ -92,7 +92,7 @@ faad_status decode_pce(BitReader *bs, struct faad_decoder *dec)
     bits_skip(bs, br.pos - start);
     if (!faad_stream_fits(dec, pce.channels))
         return FAAD_ERR_UNSUPPORTED;
-    if (!dec->asc.num_channels) {
+    if (!dec->asc.num_channels && !keep_layout) {
         dec->asc.pce = pce;
         faad_layout_update(dec); /* a layout with PCM in it is kept */
     }

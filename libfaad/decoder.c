@@ -1581,7 +1581,8 @@ FAADAPI faad_status faad_decode_frame(faad_decoder *decoder,
             } else if (syntax_id == ID_DSE) {
                 decode_dse(&bs);
             } else if (syntax_id == ID_PCE) {
-                if (decode_pce(&bs, decoder) != FAAD_OK) { decode_success = false; break; }
+                /* The elements before it are being mixed in the layout the frame began with. */
+                if (decode_pce(&bs, decoder, folded && ch_idx) != FAAD_OK) { decode_success = false; break; }
 #if FAAD_FOLDS
                 /* The first PCE may be what tells that the stream has to be folded. */
                 if (!ch_idx && fold_begin(decoder, fold_w, &folded) != FAAD_OK) return FAAD_ERR_NO_MEMORY;
