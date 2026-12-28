@@ -47,19 +47,29 @@ _Static_assert(TNS_LPC_ORDER <= TNS_MAX_ORDER,
  * TNS's LPC work there; it only pays off on tonal/peaky bands. */
 #define TNS_PNS_SFM_SKIP    0.85f
 
-static void calc_autocorr_f(int order, int length, const float * work, float * r)
+_Static_assert((TNS_LPC_ORDER + 1) % 3 == 0, "calc_autocorr_f sums three lags at a time");
+
+/* A single sum mostly waits for its own additions, so three lags share a pass.
+ * Scalars keep compilers from unrolling this into far more code.
+ * Reads TNS_LPC_ORDER values past the end of work, which have to be 0. */
+static void calc_autocorr_f(int length, const float *work, float *r)
 {
-    int lag, i;
+    for (int lag = 0; lag <= TNS_LPC_ORDER; lag += 3) {
+        const float *ahead = work + lag + 2;
+        float a = 0.0f, b = 0.0f, c = 0.0f;
+        float x0 = ahead[-2], x1 = ahead[-1];
 
-    for (lag = 0; lag <= order; lag++) {
-        float acc = 0.0f;
-        const float * p1 = work;
-        const float * p2 = work + lag;
-        int n = length - lag;
-
-        for (i = 0; i < n; i++)
-            acc += p1[i] * p2[i];
-        r[lag] = acc;
+        for (int i = 0; i < length; i++) {
+            float x = work[i], x2 = ahead[i];
+            a += x * x0;
+            b += x * x1;
+            c += x * x2;
+            x0 = x1;
+            x1 = x2;
+        }
+        r[lag] = a;
+        r[lag + 1] = b;
+        r[lag + 2] = c;
     }
 }
 
@@ -223,7 +233,7 @@ static int tns_fit_range(int b_start, int b_stop, const int *sfbOffsetTable,
     int i_start = sfbOffsetTable[b_start];
     int length = sfbOffsetTable[b_stop] - i_start;
     float *band;
-    float wspec[BLOCK_LEN_LONG];
+    float wspec[BLOCK_LEN_LONG + TNS_LPC_ORDER];
     float trial[BLOCK_LEN_LONG];
     float r[TNS_MAX_ORDER + 1] = {0};
     float k[TNS_MAX_ORDER + 1] = {0};
@@ -288,7 +298,8 @@ static int tns_fit_range(int b_start, int b_stop, const int *sfbOffsetTable,
         }
     }
 
-    calc_autocorr_f(TNS_LPC_ORDER, length, wspec, r);
+    memset(wspec + length, 0, TNS_LPC_ORDER * sizeof(*wspec));
+    calc_autocorr_f(length, wspec, r);
     gain = compute_lpc(TNS_LPC_ORDER, r, k);
     if (gain < TNS_GAIN_LIMIT)
         return 0;
