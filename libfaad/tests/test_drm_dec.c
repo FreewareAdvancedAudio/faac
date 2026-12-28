@@ -103,6 +103,8 @@ static void check(uint8_t mode, const uint8_t *frame, unsigned len,
 int main(void)
 {
     check(0x02, mono, sizeof(mono), 0, 0);
+    check(0x07, mono, sizeof(mono), 0, 0); /* reserved AAC rate */
+    check(0x25, mono, sizeof(mono), 0, 0); /* 48 kHz core with SBR */
     faad_library_info info = { .struct_size = sizeof(info) };
     assert(faad_get_library_info(&info) == FAAD_OK);
 #ifdef FAAD_DISABLE_DAB

@@ -157,7 +157,9 @@ int faacEncGetDecoderSpecificInfo(faacEncHandle hpEncoder, unsigned char *buf)
     if (hEncoder->drm) {
         unsigned obj = hEncoder->config.aacObjectType;
         unsigned mode = IsPS(obj) ? 1 : hEncoder->numChannels == 2 ? 2 : 0;
-        buf[0] = (hEncoder->sampleRate == 12000 ? 1 : 3) | (mode << 3) | (IsSBR(obj) ? 32 : 0);
+        /* SDC type 9 signals the resolved core rate, even with SBR. */
+        unsigned rate = hEncoder->sampleRate == 12000 ? 1 : hEncoder->sampleRate == 24000 ? 3 : 5;
+        buf[0] = rate | (mode << 3) | (IsSBR(obj) ? 32 : 0);
         buf[1] = 0;
         return 2;
     }

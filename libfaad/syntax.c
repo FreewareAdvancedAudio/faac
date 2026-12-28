@@ -272,7 +272,9 @@ faad_status faad_drm_config(const uint8_t *data, uint32_t len, AudioSpecificConf
 #else
     unsigned mode = (data[0] >> 3) & 3, rate = data[0] & 7;
     bool sbr = (data[0] & 0x20) != 0;
-    if ((data[0] & 0xc0) || (rate != 1 && rate != 3) ||
+    /* ES 201 980, SDC type 9. Mode E allows 48 kHz only without SBR. */
+    static const unsigned core_hz[8] = {0, 12000, 0, 24000, 0, 48000, 0, 0};
+    if ((data[0] & 0xc0) || !core_hz[rate] || (sbr && rate == 5) ||
         mode == 3 || (mode == 1 && !sbr) || (data[1] & 0x38))
         return FAAD_ERR_UNSUPPORTED;
 #ifdef FAAD_DISABLE_SBR
@@ -284,7 +286,7 @@ faad_status faad_drm_config(const uint8_t *data, uint32_t len, AudioSpecificConf
     asc->frame_length_flag = true;
     asc->object_type = FAAD_OBJ_LC;
     asc->num_channels = mode == 2 ? 2 : 1;
-    asc->sample_rate = rate == 1 ? 12000 : 24000;
+    asc->sample_rate = core_hz[rate];
     asc->is_sbr = sbr;
     asc->is_ps = mode == 1;
     return FAAD_OK;

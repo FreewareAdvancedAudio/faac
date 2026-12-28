@@ -137,8 +137,8 @@ enum faac_shortctl_mode {
     FAAC_SHORTCTL_MAX = 0x7fffffff
 };
 
-/* Digital Radio Mondiale. AUTO and LC use 12 or 24 kHz PCM. HE-AAC v1
- * and v2 take 24 or 48 kHz PCM for the same core rates. PS requires two
+/* Digital Radio Mondiale. AUTO and LC use 12, 24 or 48 kHz PCM. HE-AAC v1
+ * and v2 take 24 or 48 kHz PCM for 12 or 24 kHz cores. PS requires two
  * inputs. Applications assemble superframes from CRC-prefixed packets. */
 #define FAAC_HAS_DRM 1
 enum faac_stream_format {

@@ -30,9 +30,15 @@ codec packet starts with the frame's CRC byte followed by the AAC payload.
 
 | Encoder object type | Input channels | PCM rate (Hz) | Samples per channel per call | SDC core rate (Hz) |
 | --- | --- | --- | --- | --- |
-| `FAAC_OBJ_LC` | 1 or 2 | 12000 or 24000 | 960 | 12000 or 24000 |
+| `FAAC_OBJ_LC` | 1 or 2 | 12000, 24000 or 48000 | 960 | 12000, 24000 or 48000 |
 | `FAAC_OBJ_HE_AAC_V1` | 1 or 2 | 24000 or 48000 | 1920 | 12000 or 24000 |
 | `FAAC_OBJ_HE_AAC_V2` | 2 | 24000 or 48000 | 1920 | 12000 or 24000 |
+
+Choose the core rate for the transmission mode. Modes A–D use 12 or
+24 kHz. Mode E (DRM+) uses 24 or 48 kHz. A 48 kHz core requires AAC-LC
+without SBR (SDC type 9 rate code `101`). At that rate, assemble ten
+960-sample frames per 200 ms audio superframe. HE-AAC at 48 kHz PCM
+still signals a 24 kHz core.
 
 HE-AAC v1 requires `encoder-sbr` (on by default). For HE-AAC v2, also
 enable `-Dencoder-ps=true`. Pass both interleaved channels for PS. The

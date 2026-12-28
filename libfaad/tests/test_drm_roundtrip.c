@@ -9,28 +9,30 @@
 #include "faac.h"
 #include "faad3.h"
 
-static void check(unsigned rate, unsigned channels)
+static void check(unsigned rate, unsigned rate_code, unsigned channels)
 {
     faac_params p;
     assert(faac_params_init(&p, sizeof(p)) == FAAC_OK);
     p.stream_format = FAAC_STREAM_DRM;
     p.channels = channels;
     if (rate == 12000) p.rate_control = FAAC_RC_CBR;
-    p.bit_rate = p.peak_bit_rate = 24000;
+    const unsigned bitrate = rate == 48000 ? 48000 : 24000;
+    p.bit_rate = p.peak_bit_rate = bitrate;
     faac_encoder *enc = NULL;
-    p.sample_rate = 48000;
+    p.sample_rate = 44100;
     assert(faac_encoder_open(&p, &enc) == FAAC_ERR_UNSUPPORTED);
     p.sample_rate = rate;
     assert(faac_encoder_open(&p, &enc) == FAAC_OK);
     faac_encoder_info info = { .struct_size = sizeof(info) };
     assert(faac_encoder_get_info(enc, &info) == FAAC_OK);
     assert(info.stream_format == FAAC_STREAM_DRM);
+    assert(info.object_type == FAAC_OBJ_LC);
     assert(info.frame_samples == 960 && info.encoder_delay == 960);
     assert(info.drm_sbr_bits == 0);
     const uint8_t *sdc;
     uint32_t len;
     assert(faac_encoder_asc(enc, &sdc, &len) == FAAC_OK);
-    assert(len == 2 && sdc[0] == (rate == 12000 ? 1 : 3) + 16 * (channels - 1) && !sdc[1]);
+    assert(len == 2 && sdc[0] == rate_code + 16 * (channels - 1) && !sdc[1]);
 
     faad_config cfg;
     faad_config_init(&cfg, sizeof(cfg));
@@ -38,6 +40,9 @@ static void check(unsigned rate, unsigned channels)
     cfg.output_format = FAAD_OUTPUT_16BIT;
     faad_decoder *dec = NULL;
     assert(faad_decoder_open(&cfg, sdc, len, &dec) == FAAD_OK);
+    faad_stream_info si = { .struct_size = sizeof(si) };
+    assert(faad_decoder_get_info(dec, &si) == FAAD_OK);
+    assert(si.channels == channels && si.sample_rate == rate && si.frame_samples == 960);
 
     uint8_t *packet = malloc(info.max_output_bytes);
     assert(packet);
@@ -55,7 +60,7 @@ static void check(unsigned rate, unsigned channels)
             if (f >= 20) break;
             continue;
         }
-        assert(len <= 24000 * 960 / (rate * 8));
+        assert(len <= bitrate * 960 / (rate * 8));
         uint32_t used, got, flags;
         assert(faad_decode_frame(dec, packet, len, &used, output, sizeof(output), &got, &flags) == FAAD_OK);
         assert(used == len && got == channels * 960 * sizeof(int16_t));
@@ -164,8 +169,9 @@ static void check_he(unsigned core, unsigned channels, int ps, unsigned bitrate)
 int main(void)
 {
     for (unsigned channels = 1; channels <= 2 && channels <= MAX_CHANNELS; ++channels) {
-        check(12000, channels);
-        check(24000, channels);
+        check(12000, 1, channels);
+        check(24000, 3, channels);
+        check(48000, 5, channels);
 #if FAAC_ENCODER_SBR && !defined(FAAD_DISABLE_SBR)
         check_he(12000, channels, 0, 16000);
         check_he(24000, channels, 0, 24000);

@@ -218,9 +218,9 @@ static faac_status validate_params(const faac_params *p, uint64_t *bit_rate_per_
     }
     switch (p->stream_format) {
         case FAAC_STREAM_DRM:
-            /* The API always takes the PCM rate. Type 9 signals the core rate. */
-            if (IsSBR(p->object_type) ? (p->sample_rate != 24000 && p->sample_rate != 48000)
-                                      : (p->sample_rate != 12000 && p->sample_rate != 24000))
+            /* At 48 kHz PCM, LC uses a Mode E core and SBR uses a 24 kHz core. */
+            if (p->sample_rate != 24000 && p->sample_rate != 48000 &&
+                (p->sample_rate != 12000 || IsSBR(p->object_type)))
                 return FAAC_ERR_UNSUPPORTED;
             if (p->channels > 2 || p->short_control == FAAC_SHORTCTL_NOLONG ||
                 p->drc_profile != FAAC_DRC_OFF)

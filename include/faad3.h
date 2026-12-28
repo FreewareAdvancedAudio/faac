@@ -266,8 +266,8 @@ FAADAPI faad_status faad_config_init(faad_config *config, uint32_t caller_size);
 /*
  * Allocate decoder state in independent blocks.
  * asc_buf must contain a valid, nonempty AudioSpecificConfig for RAW streams;
- * for DRM pass the two audio parameter bytes of SDC type 9 (AAC, 12 or
- * 24 kHz core, mono or stereo), excluding the service and stream IDs.
+ * for DRM pass the two audio parameter bytes of SDC type 9, excluding the
+ * service and stream IDs. AAC core rates are 12, 24 or 48 kHz (LC only at 48 kHz).
  * Pass individual audio frames, with the CRC byte first. The caller
  * splits the superframe and removes any text. For ADTS the ASC is optional. Configuration and ASC need not outlive this call.
  */
