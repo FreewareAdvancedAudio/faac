@@ -85,6 +85,17 @@ def main():
                         assert left > right * 100, 'left image lost'
                     else:
                         assert right > left * 100, 'right image lost'
+        # More than the frame of a mono core can hold must not cost the audio.
+        for rate in (32000, 44100, 48000):
+            source = os.path.join(directory, f'{rate}-left.wav')
+            encoded = os.path.join(directory, f'{rate}-cbr.m4a')
+            output = encoded + '.wav'
+            run([faac, '--object-type', 'he-aac-v2', '-b', '192', '--cbr', '-o', encoded, source])
+            run([faad, '--strict', '-q', '-o', output, encoded])
+            with wave.open(output, 'rb') as wav:
+                pcm = list(struct.iter_unpack('<hh', wav.readframes(wav.getnframes())))
+            pcm = pcm[rate // 4:rate // 2]
+            assert sum(l*l + r*r for l, r in pcm) > len(pcm) * 100000, 'silent at a high rate'
         source = os.path.join(directory, '48000-antiphase.wav')
         auto_encoded = os.path.join(directory, 'auto-6kbps.m4a')
         result = run([faac, '--object-type', 'auto', '-b', '6', '-o', auto_encoded, source])

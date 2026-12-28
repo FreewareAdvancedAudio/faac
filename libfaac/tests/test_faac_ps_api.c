@@ -56,6 +56,14 @@ int main(void)
         assert(info.frame_samples == 2048);
         assert(info.bit_rate == p.bit_rate);
         assert(faac_encoder_close(&enc) == FAAC_OK && enc == NULL);
+
+        /* One coded channel at half the rate: 6144 bits per 2048 samples. */
+        faac_params high = p;
+        high.bit_rate = 192000;
+        assert(faac_encoder_open(&high, &enc) == FAAC_OK);
+        assert(faac_encoder_get_info(enc, &info) == FAAC_OK);
+        assert(info.bit_rate == p.sample_rate * 3);
+        assert(faac_encoder_close(&enc) == FAAC_OK && enc == NULL);
     }
 #else
     assert(faac_encoder_open(&p, &enc) == FAAC_ERR_UNSUPPORTED);

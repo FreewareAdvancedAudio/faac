@@ -267,8 +267,11 @@ int faacEncApplyConfig(faacEncStruct* hEncoder)
 
     /* MaxBitrate() is already per channel, and its frame is FRAME_LEN samples
      * at the core rate -- so the clamp has to follow the HE-AAC resolution
-     * above, which halves that rate. */
+     * above, which halves that rate. Parametric Stereo fits both channels into
+     * the frame of one. */
     unsigned int maxBitrate = MaxBitrate(hEncoder->sampleRate);
+    if (IsPS(config->aacObjectType))
+        maxBitrate /= 2;
     if (config->bitRate > maxBitrate)
         config->bitRate = maxBitrate;
 
