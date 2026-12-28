@@ -294,7 +294,7 @@ typedef struct {
 
 static bool read_at(const faam_io *io, uint64_t off, void *buf, uint32_t n)
 {
-    return io->seek(io->user_data, off) && faam_io_read_full(io, buf, n) == (int32_t)n;
+    return faam_io_read_at(io, off, buf, n) == (int32_t)n;
 }
 
 static faam_status child_status(int found)
@@ -436,7 +436,7 @@ static faam_status erase_atom(const faam_io *io, const faam_atom_ref *a)
     uint8_t hdr[8];
     write_u32_be(hdr, (uint32_t)a->size);
     memcpy(hdr + 4, "free", 4);
-    if (!io->seek(io->user_data, a->offset) || io->write(io->user_data, hdr, 8) != 8) return FAAM_ERR_IO_WRITE;
+    if (!faam_io_write_at(io, a->offset, hdr, 8)) return FAAM_ERR_IO_WRITE;
     return FAAM_OK;
 }
 
@@ -692,7 +692,7 @@ static faam_status write_trak(const faam_io *io, const faam_chapter *chapters, u
     write_u32_be(samples, 8 + slen);
     memcpy(samples + 4, "mdat", 4);
     faam_chapter_samples_fill(chapters, count, samples + 8);
-    if (!io->seek(io->user_data, file_size) || io->write(io->user_data, samples, 8 + slen) != (int32_t)(8 + slen))
+    if (!faam_io_write_at(io, file_size, samples, 8 + slen))
         st = FAAM_ERR_IO_WRITE;
     FreeMemory(samples);
     if (st != FAAM_OK) return st;
@@ -733,7 +733,7 @@ static faam_status reserve_track_id(const faam_io *io, uint32_t track_id)
     if (!read_at(io, at, b, 4)) return FAAM_ERR_IO_READ;
     if (read_u32_be(b) > track_id) return FAAM_OK;
     write_u32_be(b, track_id + 1);
-    return io->seek(io->user_data, at) && io->write(io->user_data, b, 4) == 4 ? FAAM_OK : FAAM_ERR_IO_WRITE;
+    return faam_io_write_at(io, at, b, 4) ? FAAM_OK : FAAM_ERR_IO_WRITE;
 }
 
 /* Everything that can reject the file is checked before the first write, so a container the
@@ -813,7 +813,7 @@ static faam_status update_fragmented(const faam_io *io, const faam_chapter *chap
     uint8_t *frag = faam_chapter_frag_build(chapters, count, track_id, seq + 1,
                                             (uint32_t)(total_ms > last_start ? total_ms - last_start : 1), &len, &last_off);
     if (!frag) return FAAM_ERR_NO_MEMORY;
-    if (!io->seek(io->user_data, file_size) || io->write(io->user_data, frag, len) != (int32_t)len) st = FAAM_ERR_IO_WRITE;
+    if (!faam_io_write_at(io, file_size, frag, len)) st = FAAM_ERR_IO_WRITE;
     FreeMemory(frag);
     return st;
 }

@@ -304,6 +304,12 @@ static inline bool faam_io_load(faam_io *dst, const faam_io *src) {
  * count, or -1 when the read callback returned a negative value; sources may deliver
  * fewer bytes per call than asked. */
 int32_t faam_io_read_full(const faam_io *io, void *buf, uint32_t n);
+/* The same at pos. Fewer than n bytes means the end of the stream or a failed seek, -1 a failed read. */
+int32_t faam_io_read_at(const faam_io *io, uint64_t pos, void *buf, uint32_t n);
+bool faam_io_write_at(const faam_io *io, uint64_t pos, const void *buf, uint32_t n);
+/* Moves *end, up to which the stream is known to be readable, to its end. faam_io has no size
+ * call, so this probes in steps that double and then halve. */
+faam_status faam_io_find_end(const faam_io *io, uint64_t *end);
 
 /* Shared atom-tree location/resize primitives (atom_patch.c), used by both
  * tag.c and chapter.c's in-place mp4 rewriters so the tail-shift / stco

@@ -35,8 +35,7 @@
  * rather than 8, so none of the in-place size arithmetic below applies to it. */
 static int read_atom_hdr(const faam_io *io, uint64_t offset, char type[4], uint64_t *size, bool *wide) {
     uint8_t hdr[8];
-    if (!io->seek(io->user_data, offset)) return 0;
-    int32_t got = faam_io_read_full(io, hdr, 8);
+    int32_t got = faam_io_read_at(io, offset, hdr, 8);
     if (got != 8) return got < 0 ? -1 : 0;
     memcpy(type, hdr + 4, 4);
     uint32_t sz32 = read_u32_be(hdr);
@@ -52,27 +51,6 @@ static int read_atom_hdr(const faam_io *io, uint64_t offset, char type[4], uint6
     return 1;
 }
 
-/* 1: there is a byte at pos, 0: the stream ends before it, -1: the read callback failed. */
-static int has_byte(const faam_io *io, uint64_t pos) {
-    uint8_t b;
-    return io->seek(io->user_data, pos) ? faam_io_read_full(io, &b, 1) : 0;
-}
-
-/* Finds the end of the stream, which has no size call, in steps that double and then halve. The
- * first `known` bytes are there. */
-static faam_status stream_end(const faam_io *io, uint64_t known, uint64_t *end) {
-    uint64_t lo = known, step = known;
-    int r;
-    while ((r = has_byte(io, lo + step - 1)) > 0 && step < (1ULL << 61)) { lo += step; step *= 2; }
-    while (r >= 0 && step > 1) {
-        uint64_t half = step / 2;
-        if ((r = has_byte(io, lo + half - 1)) > 0) { lo += half; step -= half; }
-        else step = half;
-    }
-    *end = lo;
-    return r < 0 ? FAAM_ERR_IO_READ : FAAM_OK;
-}
-
 faam_status faam_atom_scan_top(const faam_io *io, faam_atom_ref *moov, faam_atom_ref *mdat, uint64_t *file_size) {
     moov->offset = moov->size = 0;
     mdat->offset = mdat->size = 0;
@@ -85,8 +63,8 @@ faam_status faam_atom_scan_top(const faam_io *io, faam_atom_ref *moov, faam_atom
         if (r < 0) return FAAM_ERR_IO_READ;
         if (r && !size && !wide && memcmp(type, "mdat", 4) == 0) {
             /* Size 0: the media data runs to the end of the file and has to move with the rest. */
-            uint64_t end;
-            faam_status st = stream_end(io, pos + 8, &end);
+            uint64_t end = pos + 8;
+            faam_status st = faam_io_find_end(io, &end);
             if (st != FAAM_OK) return st;
             size = end - pos;
         }
@@ -106,8 +84,7 @@ faam_status faam_atom_scan_top(const faam_io *io, faam_atom_ref *moov, faam_atom
     /* A moov cut short would be edited past the end of the file, leaving a gap inside it. */
     if (moov->size) {
         uint8_t last;
-        if (!io->seek(io->user_data, moov->offset + moov->size - 1)) return FAAM_ERR_BAD_CONTAINER;
-        int32_t got = faam_io_read_full(io, &last, 1);
+        int32_t got = faam_io_read_at(io, moov->offset + moov->size - 1, &last, 1);
         if (got != 1) return got < 0 ? FAAM_ERR_IO_READ : FAAM_ERR_BAD_CONTAINER;
     }
     return FAAM_OK;
@@ -162,7 +139,7 @@ static bool shift_chunk_offsets(const faam_io *io, uint64_t box_offset, uint64_t
                                uint64_t from, bool apply) {
     if (box_size < header_size + 8) return false;
     uint8_t hdr[8];
-    if (!io->seek(io->user_data, box_offset + header_size) || faam_io_read_full(io, hdr, 8) != 8) return false;
+    if (faam_io_read_at(io, box_offset + header_size, hdr, 8) != 8) return false;
     uint32_t count = read_u32_be(hdr + 4);
     if (count > (box_size - header_size - 8) / entry_size) return false;
     uint64_t entries_off = box_offset + header_size + 8;
@@ -170,7 +147,7 @@ static bool shift_chunk_offsets(const faam_io *io, uint64_t box_offset, uint64_t
     for (uint32_t i = 0; i < count; i++) {
         uint8_t buf[8];
         uint64_t off = entries_off + (uint64_t)i * entry_size;
-        if (!io->seek(io->user_data, off) || faam_io_read_full(io, buf, entry_size) != (int32_t)entry_size) return false;
+        if (faam_io_read_at(io, off, buf, entry_size) != (int32_t)entry_size) return false;
         if (!apply) continue;
         uint64_t val = (entry_size == 8) ? read_u64_be(buf) : read_u32_be(buf);
         /* Only data behind the insertion moved; an mdat ahead of it (moov last) stays put. */
@@ -179,7 +156,7 @@ static bool shift_chunk_offsets(const faam_io *io, uint64_t box_offset, uint64_t
          * on a corrupt offset would be undefined behavior. */
         val += (uint64_t)delta;
         if (entry_size == 8) write_u64_be(buf, val); else write_u32_be(buf, (uint32_t)val);
-        if (!io->seek(io->user_data, off) || io->write(io->user_data, buf, entry_size) != (int32_t)entry_size) return false;
+        if (!faam_io_write_at(io, off, buf, entry_size)) return false;
     }
     return true;
 }
@@ -249,12 +226,12 @@ static bool shift_fragment_offsets(const faam_io *io, uint64_t start, uint64_t f
                 uint64_t fsz;
                 uint8_t b[12];
                 if (memcmp(tt, "traf", 4) == 0 && read_atom_hdr(io, t + 8, ft, &fsz, &tw) == 1 && memcmp(ft, "tfhd", 4) == 0) {
-                    if (fsz < 16 || !io->seek(io->user_data, t + 8 + 8) || faam_io_read_full(io, b, 4) != 4) return false;
+                    if (fsz < 16 || faam_io_read_at(io, t + 8 + 8, b, 4) != 4) return false;
                     if (b[3] & 1) {
                         uint64_t at = t + 8 + 16;
-                        if (fsz < 24 || !io->seek(io->user_data, at) || faam_io_read_full(io, b, 8) != 8) return false;
+                        if (fsz < 24 || faam_io_read_at(io, at, b, 8) != 8) return false;
                         write_u64_be(b, read_u64_be(b) + (uint64_t)delta);
-                        if (apply && (!io->seek(io->user_data, at) || io->write(io->user_data, b, 8) != 8)) return false;
+                        if (apply && (!faam_io_write_at(io, at, b, 8))) return false;
                     }
                 }
                 t += tsz;
@@ -267,7 +244,7 @@ static bool shift_fragment_offsets(const faam_io *io, uint64_t start, uint64_t f
                 if (read_atom_hdr(io, t, tt, &tsz, &tw) != 1 || tsz < 8 || tsz > pos + size - t) return false;
                 if (memcmp(tt, "tfra", 4) == 0) {
                     uint8_t h[16];
-                    if (tsz < 24 || !io->seek(io->user_data, t + 8) || faam_io_read_full(io, h, 16) != 16) return false;
+                    if (tsz < 24 || faam_io_read_at(io, t + 8, h, 16) != 16) return false;
                     uint32_t wide_times = h[0] == 1, lens = read_u32_be(h + 8), n = read_u32_be(h + 12);
                     uint32_t step = (wide_times ? 16 : 8) + ((lens >> 4 & 3) + 1) + ((lens >> 2 & 3) + 1) + ((lens & 3) + 1);
                     if (n > (tsz - 24) / step) return false;
@@ -275,10 +252,10 @@ static bool shift_fragment_offsets(const faam_io *io, uint64_t start, uint64_t f
                         uint64_t at = t + 24 + (uint64_t)i * step + (wide_times ? 8 : 4);
                         uint8_t v[8];
                         uint32_t w = wide_times ? 8 : 4;
-                        if (!io->seek(io->user_data, at) || faam_io_read_full(io, v, w) != (int32_t)w) return false;
+                        if (faam_io_read_at(io, at, v, w) != (int32_t)w) return false;
                         if (wide_times) write_u64_be(v, read_u64_be(v) + (uint64_t)delta);
                         else write_u32_be(v, read_u32_be(v) + (uint32_t)delta);
-                        if (apply && (!io->seek(io->user_data, at) || io->write(io->user_data, v, w) != (int32_t)w)) return false;
+                        if (apply && (!faam_io_write_at(io, at, v, w))) return false;
                     }
                 }
                 t += tsz;
@@ -297,9 +274,9 @@ faam_status faam_io_move_forward(const faam_io *io, uint8_t *buf, uint32_t cap,
     for (uint64_t remaining = len; remaining;) {
         uint32_t chunk = (uint32_t)(remaining < cap ? remaining : cap);
         uint64_t src = start + (remaining - chunk);
-        if (!io->seek(io->user_data, src) || faam_io_read_full(io, buf, chunk) != (int32_t)chunk)
+        if (faam_io_read_at(io, src, buf, chunk) != (int32_t)chunk)
             return FAAM_ERR_IO_READ;
-        if (!io->seek(io->user_data, src + delta) || io->write(io->user_data, buf, chunk) != (int32_t)chunk)
+        if (!faam_io_write_at(io, src + delta, buf, chunk))
             return FAAM_ERR_IO_WRITE;
         remaining -= chunk;
     }
@@ -340,7 +317,7 @@ faam_status faam_atom_resize(const faam_io *io,
              * declared size instead (parsers skip the leftover trailing bytes). */
             uint8_t szbuf[4];
             write_u32_be(szbuf, (uint32_t)old_size);
-            if (!io->seek(io->user_data, atom_offset) || io->write(io->user_data, szbuf, 4) != 4) return FAAM_ERR_IO_WRITE;
+            if (!faam_io_write_at(io, atom_offset, szbuf, 4)) return FAAM_ERR_IO_WRITE;
         }
         return FAAM_OK;
     }
@@ -383,15 +360,15 @@ faam_status faam_atom_resize(const faam_io *io,
     }
 
     /* Safe now: the tail has already been relocated past atom_offset+new_size. */
-    if (!io->seek(io->user_data, atom_offset) || io->write(io->user_data, new_atom, new_size) != (int32_t)new_size)
+    if (!faam_io_write_at(io, atom_offset, new_atom, new_size))
         return FAAM_ERR_IO_WRITE;
 
     for (int i = 0; i < num_ancestors; i++) {
         uint8_t hdr[4];
-        if (!io->seek(io->user_data, ancestor_offsets[i]) || faam_io_read_full(io, hdr, 4) != 4)
+        if (faam_io_read_at(io, ancestor_offsets[i], hdr, 4) != 4)
             return FAAM_ERR_IO_READ;
         write_u32_be(hdr, read_u32_be(hdr) + (uint32_t)delta);
-        if (!io->seek(io->user_data, ancestor_offsets[i]) || io->write(io->user_data, hdr, 4) != 4)
+        if (!faam_io_write_at(io, ancestor_offsets[i], hdr, 4))
             return FAAM_ERR_IO_WRITE;
     }
 
@@ -412,7 +389,7 @@ bool faam_atom_children_fill(const faam_io *io, uint64_t pos, uint64_t end)
 {
     while (pos < end) {
         uint8_t hdr[8];
-        if (end - pos < 8 || !io->seek(io->user_data, pos) || faam_io_read_full(io, hdr, 8) != 8) return false;
+        if (end - pos < 8 || faam_io_read_at(io, pos, hdr, 8) != 8) return false;
         uint32_t size = read_u32_be(hdr);
         /* A size of 0 ("to the end") leaves nowhere after it to append. */
         if (size < 8 || size > end - pos) return false;

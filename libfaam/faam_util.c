@@ -66,6 +66,29 @@ int32_t faam_io_read_full(const faam_io *io, void *buf, uint32_t n)
     return (int32_t)done;
 }
 
+int32_t faam_io_read_at(const faam_io *io, uint64_t pos, void *buf, uint32_t n)
+{
+    return io->seek(io->user_data, pos) ? faam_io_read_full(io, buf, n) : 0;
+}
+
+bool faam_io_write_at(const faam_io *io, uint64_t pos, const void *buf, uint32_t n)
+{
+    return io->seek(io->user_data, pos) && io->write(io->user_data, buf, n) == (int32_t)n;
+}
+
+faam_status faam_io_find_end(const faam_io *io, uint64_t *end)
+{
+    uint8_t b;
+    bool found = false;
+    for (uint64_t step = 1; step; step = found ? step / 2 : step * 2) {
+        int32_t got = faam_io_read_at(io, *end + step - 1, &b, 1);
+        if (got < 0) return FAAM_ERR_IO_READ;
+        if (got) *end += step;
+        else found = true;
+    }
+    return found ? FAAM_OK : FAAM_ERR_IO_READ;
+}
+
 const char *faam_strerror(faam_status status)
 {
     switch (status) {

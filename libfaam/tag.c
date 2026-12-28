@@ -39,8 +39,7 @@ static faam_status read_atom(const faam_io *io, uint64_t offset, uint32_t size,
 {
     uint8_t *atom = (uint8_t *)AllocMemory(size);
     if (!atom) return FAAM_ERR_NO_MEMORY;
-    if (!io->seek(io->user_data, offset) ||
-        faam_io_read_full(io, atom, size) != (int32_t)size) {
+    if (faam_io_read_at(io, offset, atom, size) != (int32_t)size) {
         FreeMemory(atom);
         return FAAM_ERR_IO_READ;
     }
@@ -101,7 +100,7 @@ faam_status faam_update_metadata_stream(const faam_io *caller_io, const faam_met
         if (hfound == -2) return FAAM_ERR_UNSUPPORTED;
         if (hfound > 0 && hdlr_atom.size >= 20) {
             uint8_t hhdr[4];
-            if (!io->seek(io->user_data, hdlr_atom.offset + 16) || faam_io_read_full(io, hhdr, 4) != 4)
+            if (faam_io_read_at(io, hdlr_atom.offset + 16, hhdr, 4) != 4)
                 return FAAM_ERR_IO_READ;
             if (!memcmp(hhdr, "mdta", 4))
                 return FAAM_ERR_UNSUPPORTED;
@@ -122,7 +121,7 @@ faam_status faam_update_metadata_stream(const faam_io *caller_io, const faam_met
         for (uint64_t pos = ilst.offset + 8; pos < ilst.offset + ilst.size;) {
             if (ilst.offset + ilst.size - pos < 8) { FreeMemory(extra_buf); return FAAM_ERR_BAD_CONTAINER; }
             uint8_t hdr[8];
-            if (!io->seek(io->user_data, pos) || faam_io_read_full(io, hdr, 8) != 8) {
+            if (faam_io_read_at(io, pos, hdr, 8) != 8) {
                 FreeMemory(extra_buf); return FAAM_ERR_IO_READ;
             }
             uint32_t size = read_u32_be(hdr);

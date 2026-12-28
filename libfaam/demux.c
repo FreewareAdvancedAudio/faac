@@ -55,14 +55,6 @@ enum { SEEN_TKHD = 1, SEEN_HDLR = 2 };
 /* A moov this large cannot be a camera or audiobook file; refuse it before allocating. */
 #define MOOV_MAX_BYTES (256U << 20)
 
-/* Reads n bytes at pos, retrying short reads. Fewer than n means EOF or a failed seek
- * (a truncated box can point past the end); -1 means the read callback failed. */
-static int32_t read_at(const faam_io *io, uint64_t pos, void *out, uint32_t n)
-{
-    if (!io->seek(io->user_data, pos)) return 0;
-    return faam_io_read_full(io, out, n);
-}
-
 /* MPEG-4 descriptor header: tag, then a length of up to four 7-bit groups. */
 static bool descriptor_head(const uint8_t **p, uint32_t *n, uint8_t *tag, uint32_t *len)
 {
@@ -540,20 +532,6 @@ static void parse_boxes_recursive(const uint8_t *buf, long offset, long end, str
     }
 }
 
-/* The stream has no size call and the walk to moov stops there, so find the end by bisecting
- * for the first unreadable offset; `known` bytes are already readable. */
-static uint64_t stream_extent(const faam_io *io, uint64_t known)
-{
-    uint8_t b;
-    uint64_t lo = known, hi = known ? known * 2 : 1;
-    while (hi < (1ULL << 62) && read_at(io, hi - 1, &b, 1) == 1) { lo = hi; hi *= 2; }
-    while (hi - lo > 1) {
-        uint64_t mid = lo + (hi - lo) / 2;
-        if (read_at(io, mid - 1, &b, 1) == 1) lo = mid; else hi = mid;
-    }
-    return lo;
-}
-
 /* Payload range of the first child `name` inside [*start, *end); both are narrowed to it. */
 static bool child_box(const uint8_t *buf, long *start, long *end, const char name[4])
 {
@@ -671,7 +649,7 @@ static void read_text_chapters(faam_demuxer *d, const uint8_t *buf, long moov_si
                 uint32_t sz = fixed ? fixed : read_u32_be(stsz + (size_t)got * 4);
                 uint8_t text[2 + 256];
                 uint32_t n = sz < sizeof(text) ? sz : (uint32_t)sizeof(text);
-                if (n < 2 || read_at(&d->io, off, text, n) != (int32_t)n) { ok = false; break; }
+                if (n < 2 || faam_io_read_at(&d->io, off, text, n) != (int32_t)n) { ok = false; break; }
                 uint32_t tlen = read_u16_be(text);
                 if (tlen > sz - 2) { ok = false; break; }
                 if (tlen > n - 2) tlen = n - 2;
@@ -740,8 +718,9 @@ static faam_status faam_parse_stream(struct faam_demuxer *d, const uint8_t *buf,
          * claim. The moov is no bound: fixed sizes are what keeps it small, so measure the
          * stream when the moov alone does not settle it. */
         if (tb->fixed_size[t] && n_samples > (uint64_t)moov_size / tb->fixed_size[t]) {
-            uint64_t fit = stream_extent(&d->io, (uint64_t)moov_size) / tb->fixed_size[t];
-            if (n_samples > fit) n_samples = (uint32_t)fit;
+            uint64_t end = (uint64_t)moov_size;
+            if (faam_io_find_end(&d->io, &end) != FAAM_OK) return d->error = FAAM_ERR_IO_READ;
+            if (n_samples > end / tb->fixed_size[t]) n_samples = (uint32_t)(end / tb->fixed_size[t]);
         }
         if (n_samples == 0) continue;
 
@@ -940,7 +919,7 @@ static faam_status load_fragment(faam_demuxer *d)
 {
     while (!d->frag_done) {
         uint8_t hdr[16];
-        int32_t got = read_at(&d->io, d->frag_pos, hdr, sizeof(hdr));
+        int32_t got = faam_io_read_at(&d->io, d->frag_pos, hdr, sizeof(hdr));
         if (got < 0) { d->error = FAAM_ERR_IO_READ; break; }
         uint64_t size = got >= 8 ? read_u32_be(hdr) : 0;
         if (size == 1 && got == 16) size = read_u64_be(hdr + 8);
@@ -950,7 +929,7 @@ static faam_status load_fragment(faam_demuxer *d)
         uint8_t *buf = (uint8_t *)AllocMemory((size_t)size);
         if (!buf) { d->error = FAAM_ERR_NO_MEMORY; break; }
         for (uint32_t t = 0; t < d->num_tracks; t++) d->tracks[t].total_frames = d->tracks[t].current_frame = 0;
-        int32_t body = read_at(&d->io, d->frag_pos, buf, (uint32_t)size);
+        int32_t body = faam_io_read_at(&d->io, d->frag_pos, buf, (uint32_t)size);
         if (body < 0) d->error = FAAM_ERR_IO_READ;
         bool ok = body == (int32_t)size;
         uint64_t next_base = d->frag_pos, max_end = 0;
@@ -964,7 +943,7 @@ static faam_status load_fragment(faam_demuxer *d)
         FreeMemory(buf);
         uint8_t last;
         if (ok && !d->error && max_end) {
-            int32_t tail = read_at(&d->io, max_end - 1, &last, 1);
+            int32_t tail = faam_io_read_at(&d->io, max_end - 1, &last, 1);
             if (tail < 0) d->error = FAAM_ERR_IO_READ;
             ok = tail == 1;
         }
@@ -1022,7 +1001,7 @@ faam_status faam_demuxer_open(const faam_demuxer_config *config, const faam_io *
     uint64_t pos = 0;
     for (;;) {
         uint8_t hdr[16];
-        int32_t got = read_at(&d->io, pos, hdr, sizeof(hdr));
+        int32_t got = faam_io_read_at(&d->io, pos, hdr, sizeof(hdr));
         if (got < 0) { d->error = FAAM_ERR_IO_READ; break; }
         if (got < 8) break;
         uint64_t size = read_u32_be(hdr);
@@ -1035,7 +1014,7 @@ faam_status faam_demuxer_open(const faam_demuxer_config *config, const faam_io *
             if (size > MOOV_MAX_BYTES) { d->error = FAAM_ERR_NO_MEMORY; break; }
             uint8_t *buf = (uint8_t *)AllocMemory((size_t)size);
             if (!buf) { d->error = FAAM_ERR_NO_MEMORY; break; }
-            int32_t moov_got = read_at(&d->io, pos, buf, (uint32_t)size);
+            int32_t moov_got = faam_io_read_at(&d->io, pos, buf, (uint32_t)size);
             if (moov_got < 0) d->error = FAAM_ERR_IO_READ;
             else if (moov_got == (int32_t)size) {
                 faam_parse_stream(d, buf, (long)size);
@@ -1299,7 +1278,7 @@ faam_status faam_demuxer_read_frame(faam_demuxer *demuxer, uint8_t *out_frame, u
     if (out_frame != NULL) {
         if (sm->size > frame_cap) return FAAM_ERR_OUTPUT_TOO_SMALL;
 
-        if (read_at(&demuxer->io, sm->offset, out_frame, sm->size) != (int32_t)sm->size)
+        if (faam_io_read_at(&demuxer->io, sm->offset, out_frame, sm->size) != (int32_t)sm->size)
             return FAAM_ERR_IO_READ;
     }
 
