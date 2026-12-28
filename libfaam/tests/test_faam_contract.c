@@ -1651,6 +1651,37 @@ static void test_update_chunk_table_bounds(void) {
     }
 }
 
+/* A file cut short in its mdat keeps the frames it still has when a tag edit grows the moov. */
+static void test_update_truncated_mdat(void) {
+    char title[600];
+    memset(title, 'T', sizeof(title) - 1);
+    title[sizeof(title) - 1] = 0;
+    memfile f = {0};
+    mux_opts o = { .frames = 40, .ticks = 1024 };
+    mux_file(&f, &o);
+    make_faststart(&f);
+    size_t media = (size_t)find_tag(&f, "mdat", 0) + 4;
+    size_t keep = (f.len - media) / 2;
+    uint8_t *half = (uint8_t *)malloc(keep);
+    CHECK(half);
+    memcpy(half, f.buf + media, keep);
+    f.len = media + keep;
+
+    size_t len = f.len;
+    uint32_t first = be32(f.buf + find_tag(&f, "stco", 0) + 12);
+    faam_io io = mem_io(&f);
+    for (int round = 0; round < 2; round++) {
+        f.pos = 0;
+        CHECK(test_set_tags(&io, title, NULL, 0) == FAAM_OK);
+        size_t grown = f.len - len;
+        CHECK(grown > 0);
+        CHECK(!memcmp(f.buf + media + grown, half, keep));
+        CHECK(be32(f.buf + find_tag(&f, "stco", 0) + 12) == first + grown);
+    }
+    free(half);
+    free(f.buf);
+}
+
 /* An mdat of size 0 runs to the end of the file. Growing the moov ahead of it has to move it like
  * any other; when its end cannot be read, the file is left as it was. */
 static void test_update_open_ended_mdat(void) {
@@ -2163,6 +2194,7 @@ int main(void) {
     test_update_offset_wrap();
     test_update_chunk_table_bounds();
     test_update_open_ended_mdat();
+    test_update_truncated_mdat();
     test_top_level_offset_wrap();
     test_status_contract();
     test_short_reads();

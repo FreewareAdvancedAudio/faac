@@ -323,6 +323,16 @@ faam_status faam_atom_resize(const faam_io *io,
     }
 
     uint64_t delta = new_size - old_size;
+    uint64_t tail_start = atom_offset + old_size;
+
+    /* The last box of a file that was cut short claims more than there is to move. Finding
+     * that out after the offsets were shifted would leave them wrong. */
+    uint8_t last;
+    if (file_size > tail_start && faam_io_read_at(io, file_size - 1, &last, 1) != 1) {
+        file_size = tail_start;
+        faam_status st = faam_io_find_end(io, &file_size);
+        if (st != FAAM_OK) return st;
+    }
 
     /* mdat only moves if it starts at/after the atom being grown. When mdat
      * comes first (the common non-faststart layout this project's own muxer
@@ -332,12 +342,11 @@ faam_status faam_atom_resize(const faam_io *io,
     if (mdat && mdat->size > 0 && mdat->offset >= atom_offset && moov && moov->size > 0) {
         /* Validate every table and box before writing any offset, so a later bad
          * layout cannot leave earlier chunk offsets partially adjusted. */
-        uint64_t from = atom_offset + old_size;
         if (!fixup_chunk_offsets(io, moov->offset + 8, moov->offset + moov->size,
-                                 (int64_t)delta, from, false))
+                                 (int64_t)delta, tail_start, false))
             return FAAM_ERR_BAD_CONTAINER;
         if (!fixup_chunk_offsets(io, moov->offset + 8, moov->offset + moov->size,
-                                 (int64_t)delta, from, true))
+                                 (int64_t)delta, tail_start, true))
             return FAAM_ERR_IO_WRITE;
     }
 
@@ -349,7 +358,6 @@ faam_status faam_atom_resize(const faam_io *io,
             return FAAM_ERR_IO_WRITE;
     }
 
-    uint64_t tail_start = atom_offset + old_size;
     uint64_t tail_len = (file_size > tail_start) ? (file_size - tail_start) : 0;
     if (tail_len > 0) {
         uint8_t *buf = (uint8_t *)AllocMemory(FAAM_ATOM_TAIL_CHUNK);
