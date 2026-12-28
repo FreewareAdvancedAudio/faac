@@ -1651,6 +1651,48 @@ static void test_update_chunk_table_bounds(void) {
     }
 }
 
+/* An mdat of size 0 runs to the end of the file. Growing the moov ahead of it has to move it like
+ * any other; when its end cannot be read, the file is left as it was. */
+static void test_update_open_ended_mdat(void) {
+    char title[600];
+    memset(title, 'T', sizeof(title) - 1);
+    title[sizeof(title) - 1] = 0;
+    faam_chapter ch[2] = { { sizeof(faam_chapter), 0, "One" }, { sizeof(faam_chapter), 300, title } };
+    for (unsigned tags = 0; tags < 2; tags++) {
+        if (!tags && !TEST_HAVE_CHAPTERS) continue;
+        memfile f = {0};
+        mux_opts o = { .frames = 40, .ticks = 1024 };
+        mux_file(&f, &o);
+        make_faststart(&f);
+        long at = find_tag(&f, "mdat", 0);
+        CHECK(at > find_tag(&f, "moov", 0));
+        put32(f.buf + at - 4, 0);
+        check_frames(&f, 40, 0);
+
+        uint8_t *before = (uint8_t *)malloc(f.len);
+        CHECK(before);
+        memcpy(before, f.buf, f.len);
+        size_t len = f.len;
+        faam_io io = mem_io(&f);
+        for (int round = 0; round < 3; round++) {
+            f.pos = 0;
+            f.reads = 0;
+            f.fail_read_after = round ? 0 : 6; /* the size field of the mdat is read by then */
+            faam_status st = tags ? test_set_tags(&io, title, NULL, 0) : faam_update_chapters_stream(&io, ch, 2, 0);
+            if (round == 0) {
+                CHECK(st == FAAM_ERR_IO_READ);
+                CHECK(f.len == len && !memcmp(f.buf, before, len));
+            } else {
+                CHECK(st == FAAM_OK);
+                CHECK(f.len > len);
+                check_frames(&f, 40, 0);
+            }
+        }
+        free(before);
+        free(f.buf);
+    }
+}
+
 #if FAAM_MUXER_FRAGMENTED
 /* A base data offset of 2^63 plus a negative trun offset is past any file, so the fragment ends
  * the stream. UBSan is what catches a signed add here. */
@@ -2120,6 +2162,7 @@ static void test_chapter_hostile_input(void) {
 int main(void) {
     test_update_offset_wrap();
     test_update_chunk_table_bounds();
+    test_update_open_ended_mdat();
     test_top_level_offset_wrap();
     test_status_contract();
     test_short_reads();

@@ -766,12 +766,13 @@ static ONE_COPY faam_status preflight(const faam_io *io, const faam_atom_ref *mo
 }
 
 #if FAAM_MUXER_FRAGMENTED
-/* A recording that never finalized ends in an mdat of size 0, which the top-level scan stops at: a
- * fragment appended there would overwrite its header. Any unparsed tail is refused the same way. */
-static faam_status reject_unparsed_tail(const faam_io *io, uint64_t file_size)
+/* A recording that never finalized ends in an mdat of size 0, which takes in all that follows: a
+ * fragment appended there would be part of it. Any unparsed tail is refused the same way. */
+static faam_status reject_open_end(const faam_io *io, const faam_atom_ref *mdat, uint64_t file_size)
 {
-    uint8_t b;
-    return read_at(io, file_size, &b, 1) ? FAAM_ERR_UNSUPPORTED : FAAM_OK;
+    uint8_t b[4];
+    if (mdat->size && !read_at(io, mdat->offset, b, 4)) return FAAM_ERR_IO_READ;
+    return (mdat->size && !read_u32_be(b)) || read_at(io, file_size, b, 1) ? FAAM_ERR_UNSUPPORTED : FAAM_OK;
 }
 
 /* The text samples of a fragmented file are one more fragment at the end: the old ones are
@@ -788,7 +789,7 @@ static faam_status update_fragmented(const faam_io *io, const faam_chapter *chap
     if (!loc.has_chap && loc.max_id >= UINT32_MAX - 1) return FAAM_ERR_UNSUPPORTED;
     uint32_t track_id = loc.has_chap ? loc.chap_id : loc.max_id + 1;
     if ((st = preflight(io, &moov, mdat.size > 0 && mdat.offset >= moov.offset, file_size, &loc)) != FAAM_OK) return st;
-    if ((st = reject_unparsed_tail(io, file_size)) != FAAM_OK) return st;
+    if ((st = reject_open_end(io, &mdat, file_size)) != FAAM_OK) return st;
     if ((st = find_in(io, &moov, "mvex", &mvex)) != FAAM_OK) return st;
     if (!faam_atom_children_fill(io, mvex.offset + 8, mvex.offset + mvex.size)) return FAAM_ERR_BAD_CONTAINER;
 

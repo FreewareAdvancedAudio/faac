@@ -52,6 +52,27 @@ static int read_atom_hdr(const faam_io *io, uint64_t offset, char type[4], uint6
     return 1;
 }
 
+/* 1: there is a byte at pos, 0: the stream ends before it, -1: the read callback failed. */
+static int has_byte(const faam_io *io, uint64_t pos) {
+    uint8_t b;
+    return io->seek(io->user_data, pos) ? faam_io_read_full(io, &b, 1) : 0;
+}
+
+/* Finds the end of the stream, which has no size call, in steps that double and then halve. The
+ * first `known` bytes are there. */
+static faam_status stream_end(const faam_io *io, uint64_t known, uint64_t *end) {
+    uint64_t lo = known, step = known;
+    int r;
+    while ((r = has_byte(io, lo + step - 1)) > 0 && step < (1ULL << 61)) { lo += step; step *= 2; }
+    while (r >= 0 && step > 1) {
+        uint64_t half = step / 2;
+        if ((r = has_byte(io, lo + half - 1)) > 0) { lo += half; step -= half; }
+        else step = half;
+    }
+    *end = lo;
+    return r < 0 ? FAAM_ERR_IO_READ : FAAM_OK;
+}
+
 faam_status faam_atom_scan_top(const faam_io *io, faam_atom_ref *moov, faam_atom_ref *mdat, uint64_t *file_size) {
     moov->offset = moov->size = 0;
     mdat->offset = mdat->size = 0;
@@ -62,6 +83,13 @@ faam_status faam_atom_scan_top(const faam_io *io, faam_atom_ref *moov, faam_atom
         bool wide;
         int r = read_atom_hdr(io, pos, type, &size, &wide);
         if (r < 0) return FAAM_ERR_IO_READ;
+        if (r && !size && !wide && memcmp(type, "mdat", 4) == 0) {
+            /* Size 0: the media data runs to the end of the file and has to move with the rest. */
+            uint64_t end;
+            faam_status st = stream_end(io, pos + 8, &end);
+            if (st != FAAM_OK) return st;
+            size = end - pos;
+        }
         if (!r || size < 8) break;
         if (size < (wide ? 16u : 8u) || size > UINT64_MAX - pos) return FAAM_ERR_BAD_CONTAINER;
         /* Readers parse the first moov and ignore later ones, so an edit must land in the first
