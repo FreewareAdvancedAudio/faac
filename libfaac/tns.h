@@ -33,8 +33,9 @@ extern "C" {
 void TnsInit(faacEncStruct* hEncoder);
 
 /* Analyze one channel and, if it pays off, whiten `spec` in place.
- * Long blocks only -- the caller must not pass an ONLY_SHORT_WINDOW channel. */
-void TnsEncode(CoderInfo *coderInfo, float *spec);
+ * Long blocks only -- the caller must not pass an ONLY_SHORT_WINDOW channel.
+ * work: SHARED_WORK_LEN */
+void TnsEncode(CoderInfo *coderInfo, float *spec, float *work);
 
 #ifdef __cplusplus
 }

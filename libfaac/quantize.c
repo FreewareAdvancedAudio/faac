@@ -19,6 +19,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "blockswitch.h"
 #include "quantize.h"
 #include "quantize_tables.h"
 #include "huff2.h"
@@ -731,12 +732,15 @@ static void ResolveIntensityNoise(const CoderInfo *left, CoderInfo *right)
     }
 }
 
-int BlocQuant(CoderInfo * __restrict coder, float * __restrict xr, AACQuantCfg *aacquantCfg)
+int BlocQuant(CoderInfo * __restrict coder, float * __restrict xr, AACQuantCfg *aacquantCfg, float *work)
 {
+    int * __restrict qs = (int *)work;
+    unsigned char (*from)[HUFFBOOK_STATES] = (unsigned char (*)[HUFFBOOK_STATES])(qs + FRAME_LEN);
+    _Static_assert(FRAME_LEN * sizeof(int) + MAX_SCFAC_BANDS * sizeof(*from) <= SHARED_WORK_LEN * sizeof(float),
+                   "the lines and the search for books must fit the shared buffer");
     /* These arrays hold one group; MAX_SCFAC_BANDS spans all short groups. */
     float target[NSFB_LONG];
     BandEnergy be[NSFB_LONG];
-    int qs[FRAME_LEN];
     int i, lastsf = SF_CHAIN_UNSET, qlen = 0;
     float *gxr = xr;
     int group_start = 0;
@@ -760,7 +764,7 @@ int BlocQuant(CoderInfo * __restrict coder, float * __restrict xr, AACQuantCfg *
     /* assign_band_codebooks fills qs through the qfunc pointer, which the
      * checker cannot follow; huffbook reads only the bands that wrote it. */
     // cppcheck-suppress uninitvar
-    huffbook(coder, qs);
+    huffbook(coder, qs, from);
 
     // global_gain must come from a regular band: it's an 8-bit bitstream field,
     // and intensity/PNS bands store stereo-position/noise-energy on a different

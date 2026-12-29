@@ -3,6 +3,9 @@ Unreleased
 	[ Nils Schimmelmann ]
 	* faac and libfaac encode 5.1.2, with two top front speakers, to MP4.
 	  libfaad decodes it, where it refused such files
+	* libfaac needs under 3 KiB of stack on an ESP32-S3, where it took up to
+	  10 KiB. That overflowed small tasks, such as the main one of ESP-IDF,
+	  and corrupted the heap. HE-AAC encodes faster, too
 	* libfaad reads the speaker heights that a program config element may hold.
 	  It swapped the front and top speakers of 5.1.2 signalled that way.
 	  faam keeps the heights when it muxes ADTS

@@ -24,6 +24,7 @@
 #include "sbr_internal.h"
 #include "sbr_tables.h"
 #include "bitstream.h"
+#include "blockswitch.h"
 #include "util.h"
 #include "fft.h"
 
@@ -484,10 +485,9 @@ static bool ps_carrier_spectrum(const float *__restrict lf, const float *__restr
 
 /* The same from separate transforms, for channels that nearly cancel. Inputs hold
  * the previous hop and history the current one. */
-static void ps_carrier_apart(const PsCarrier *state, float *const inputs[2], float *lf, float *work,
+static void ps_carrier_apart(const PsCarrier *state, float *const inputs[2], float *lf, float *rf, float *work,
                              PsHalfSpectrum *out)
 {
-    float rf[1024] = {0};
     float *spectra[2] = {lf, rf};
     for (int ch = 0; ch < 2; ch++) {
         for (int i = 0; i < 256; i++) {
@@ -527,9 +527,13 @@ static void ps_carrier_input(float * restrict out, float * restrict input, float
     }
 }
 
-void PsSpectralDownmix(PsCarrier *state, float *left, float *right, float *carrier, int n)
+void PsSpectralDownmix(PsCarrier *state, float *left, float *right, float *carrier, int n, float *scratch)
 {
     float *work = state->work, *lf = state->spectrum;
+    PsHalfSpectrum *half = (PsHalfSpectrum *)scratch;
+    float *rf = (float *)(half + 2);
+    _Static_assert(2 * sizeof(PsHalfSpectrum) + 1024 * sizeof(float) <= SHARED_WORK_LEN * sizeof(float),
+                   "two half spectra and a transform must fit the shared buffer");
     if (!state->initialized) {
         for (int i = 0; i < 512; i++)
             state->window[i] = 0.5f - 0.5f * cosf(2.0f * 3.14159265358979323846f * i / 512);
@@ -543,7 +547,6 @@ void PsSpectralDownmix(PsCarrier *state, float *left, float *right, float *carri
     for (int offset = 0; offset < n; offset += 512) {
         /* With only the mix in time heard, the last hop has to leave its overlap behind. */
         bool transform = !state->mixing || state->blend > 0 || offset + 512 == n;
-        PsHalfSpectrum half[2];
         for (int hop = 0; hop < 2; hop++) {
             float *inputs[2] = {left + offset + 256 * hop, right + offset + 256 * hop};
             /* Pack two real channels into one complex transform. Conjugate
@@ -554,7 +557,7 @@ void PsSpectralDownmix(PsCarrier *state, float *left, float *right, float *carri
                 continue;
             fft(work, lf, FFT_LOGM_LONG);
             if (!ps_carrier_spectrum(lf, lf, &half[hop], true))
-                ps_carrier_apart(state, inputs, lf, work, &half[hop]);
+                ps_carrier_apart(state, inputs, lf, rf, work, &half[hop]);
         }
         if (transform) {
             ps_pack_spectra(&half[0], &half[1], work);

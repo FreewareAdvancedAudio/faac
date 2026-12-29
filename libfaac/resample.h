@@ -42,7 +42,8 @@ typedef struct Resampler {
 Resampler *ResampleInit(int channels);
 void ResampleEnd(Resampler *r);
 
-int Resample(Resampler *r, int input_len);
+/* work: SHARED_WORK_LEN */
+int Resample(Resampler *r, int input_len, float *work);
 
 #ifdef __cplusplus
 }

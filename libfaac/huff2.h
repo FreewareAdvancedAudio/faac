@@ -94,7 +94,9 @@ static inline int clamp_sf_diff(int diff)
 /* Forward declaration for CoderInfo */
 struct CoderInfo;
 
-void huffbook(struct CoderInfo *coder, const int *qs);
+enum { HUFFBOOK_STATES = HCB_ESC + 1 };
+/* from: scratch, a row for each of MAX_SCFAC_BANDS */
+void huffbook(struct CoderInfo *coder, const int *qs, unsigned char (*from)[HUFFBOOK_STATES]);
 int writebooks(struct CoderInfo *coder, BitStream *stream);
 int writesf(struct CoderInfo *coder, BitStream *bitStream);
 

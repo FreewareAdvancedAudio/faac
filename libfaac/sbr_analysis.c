@@ -13,6 +13,7 @@
  * Lesser General Public License for more details.
  */
 
+#include "blockswitch.h"
 #include "sbr.h"
 #include "sbr_analysis.h"
 #include "sbr_internal.h"
@@ -99,11 +100,12 @@ static void attack_grid(SignalAnalysis *sa, int attack)
 
 /* Multi-pass signal analysis: transient detection, temporal grid selection,
  * and subband energy accumulation. SBR_QMF_HIST_LEN samples precede each frame. */
-void SbrAnalyze(SignalAnalysis *sa, float *fullPtrs[], int nch, const bool *isLfe, int numSamples, struct SBRInfo *sbr)
+void SbrAnalyze(SignalAnalysis *sa, float *fullPtrs[], int nch, const bool *isLfe, int numSamples, struct SBRInfo *sbr, float *work)
 {
 #if MAX_CHANNELS < 6
     (void)isLfe;
 #endif
+    (void)work; /* only for Parametric Stereo */
     int num_slots = numSamples / SBR_QMF_BANDS_64;
 
     /* The strongest attack of any channel shapes the shared envelope grid. */
@@ -135,12 +137,14 @@ void SbrAnalyze(SignalAnalysis *sa, float *fullPtrs[], int nch, const bool *isLf
             memset(stereo->energy, 0, sizeof(stereo->energy));
             memset(stereo->cross, 0, sizeof(stereo->cross));
             memset(stereo->crossIm, 0, sizeof(stereo->crossIm));
-            float low[2][3][44][2];
+            float (*low)[3][44][2] = (float (*)[3][44][2])work;
+            float *lr = (float *)(low + 2), *li = lr + 64, *rr = li + 64, *ri = rr + 64;
+            _Static_assert(2 * sizeof(*low) + 4 * 64 * sizeof(float) <= SHARED_WORK_LEN * sizeof(float),
+                           "the low bands and a slot of each channel must fit the shared buffer");
             for (int ch = 0; ch < 2; ch++)
                 for (int k = 0; k < 3; k++)
                     memcpy(low[ch][k], stereo->hybrid.history[ch][k], sizeof(stereo->hybrid.history[ch][k]));
             for (int slot = 0; slot < num_slots + 6; slot++) {
-                float lr[64], li[64], rr[64], ri[64];
                 int sampled = slot < num_slots && slot % FAAC_SBR_DECIMATION == 0;
                 SbrQmfAnalysisComplex(sbr, left + slot * 64, lr, li, 0, sampled ? 64 : 3);
                 SbrQmfAnalysisComplex(sbr, right + slot * 64, rr, ri, 0, sampled ? 64 : 3);

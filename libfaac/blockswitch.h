@@ -41,9 +41,12 @@ typedef struct {
 	int needBass;    /* short-only regime: a sub-block that is not bass dominated counts as an attack */
 	float bassDom;   /* first-difference / total energy below which a sub-block is judged by the LC band; 0 = never (LC) */
 
-	/* shared work buffers */
-	float *sharedWorkBuffLong;  /* Used for 2048-sample windows (filtbank, psy, mdct) */
+	/* Scratch of whichever stage runs, too large for small task stacks */
+	float *sharedWorkBuffLong;
 } GlobalPsyInfo;
+
+/* Two long blocks, each with the history of the longest filter run over it */
+enum { SHARED_WORK_LEN = 2 * (BLOCK_LEN_LONG + 32) };
 
 int PsyInit (GlobalPsyInfo *gpsyInfo, PsyInfo *psyInfo,
 		unsigned int numChannels, unsigned int sampleRate, bool heCore);

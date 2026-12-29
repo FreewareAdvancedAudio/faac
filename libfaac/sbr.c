@@ -285,7 +285,7 @@ int SbrContextUpdateConfig(SBRContext *sCtx, int channels, unsigned long bitrate
     return PsConfigure(sCtx->sbrInfo, IsPS(aacObjectType), bitrate, rateLimited);
 }
 
-void SbrContextProcessFrame(SBRContext *sCtx, int numChannels, const bool *isLfe, int realPerCh, int flushTick, float *inputFifo[MAX_CHANNELS], float *heHalfRate[MAX_CHANNELS])
+void SbrContextProcessFrame(SBRContext *sCtx, int numChannels, const bool *isLfe, int realPerCh, int flushTick, float *inputFifo[MAX_CHANNELS], float *heHalfRate[MAX_CHANNELS], float *work)
 {
     unsigned int channel;
     Resampler *rs = sCtx->resampler;
@@ -333,16 +333,16 @@ void SbrContextProcessFrame(SBRContext *sCtx, int numChannels, const bool *isLfe
 #if FAAC_ENCODER_PS
         if (delay) PsMeasureCarrier(sCtx->sbrInfo->stereo, analyzed);
 #endif
-        SbrAnalyze(sCtx->signalAnalysis, analyzed, numChannels, isLfe, 2 * FRAME_LEN, sCtx->sbrInfo);
+        SbrAnalyze(sCtx->signalAnalysis, analyzed, numChannels, isLfe, 2 * FRAME_LEN, sCtx->sbrInfo, work);
         SbrEncode(sCtx->sbrInfo, fullPtrs, numChannels, isLfe, 2 * FRAME_LEN, sCtx->signalAnalysis, fd);
 #if FAAC_ENCODER_PS
         /* The core codes the carrier in place of the left channel. */
         if (PsIsActive(sCtx->sbrInfo))
             PsSpectralDownmix(&sCtx->sbrInfo->stereo->carrier, fullPtrs[0], fullPtrs[1],
-                              fullPtrs[0], 2 * FRAME_LEN);
+                              fullPtrs[0], 2 * FRAME_LEN, work);
 #endif
         /* Dual-rate decimation: produces the halved-rate core signal. */
-        Resample(rs, 2 * FRAME_LEN);
+        Resample(rs, 2 * FRAME_LEN, work);
     }
 }
 

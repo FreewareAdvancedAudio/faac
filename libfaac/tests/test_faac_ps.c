@@ -24,6 +24,7 @@
 
 #include "sbr_internal.h"
 #include "bitstream.h"
+#include "blockswitch.h"
 #include "ps.h"
 #include "ps_huff_tables.h"
 #include "fft.h"
@@ -33,6 +34,8 @@
 /* This unit links PS directly, without the encoder that owns these counters. */
 faacEncStats g_faacStats;
 #endif
+
+static float scratch[SHARED_WORK_LEN];
 
 static int write_checked(const PsFrame *fd, const PsRef *ref, int offset)
 {
@@ -325,7 +328,7 @@ static void test_spectral_reference(void)
                 left[i] = ref_left[i] = l;
                 right[i] = ref_right[i] = r;
             }
-            PsSpectralDownmix(&actual, left, right, out, N);
+            PsSpectralDownmix(&actual, left, right, out, N, scratch);
             reference_spectral_downmix(&reference, ref_left, ref_right, expected, N);
             assert(memcmp(left, ref_left, sizeof(left)) == 0);
             assert(memcmp(right, ref_right, sizeof(right)) == 0);
@@ -371,7 +374,7 @@ static void test_spectral_carrier(void)
             source[i] = x;
         }
 
-        PsSpectralDownmix(&state, left, right, carrier, SAMPLES);
+        PsSpectralDownmix(&state, left, right, carrier, SAMPLES, scratch);
         for (int i = 0; i < SAMPLES; i++)
             assert(isfinite(carrier[i]));
 
@@ -416,9 +419,9 @@ static void test_carrier_blend(void)
             right[i] = ref_right[i] = r;
         }
         float *delayed[2] = {ref_left, ref_right};
-        PsSpectralDownmix(&reference, ref_left, ref_right, expected, N);
+        PsSpectralDownmix(&reference, ref_left, ref_right, expected, N, scratch);
         PsMeasureCarrier(&actual, delayed);
-        PsSpectralDownmix(&actual.carrier, left, right, left, N);
+        PsSpectralDownmix(&actual.carrier, left, right, left, N, scratch);
         assert(memcmp(right, ref_right, sizeof(right)) == 0);
         memcpy(original, ref_left, sizeof(original));
         PsDownmix(original, ref_right, N);

@@ -495,7 +495,10 @@ not guarantees:
 - Add the output buffer (`info.max_output_bytes`, 8 KiB in all rows) and your input
   buffer.
 - Shared tables are separate from the heap. Writable ones are built at first open
-  and stay in static storage; measure static storage and stack on your target.
+  and stay in static storage; measure static storage on your target.
+- Encoding takes 2 to 3 KiB of stack on an ESP32-S3, for AAC-LC and HE-AAC alike, so
+  the default main task of ESP-IDF (3.5 KiB) can encode. Add what your own code needs:
+  an overflow can surface later as heap corruption, as in `faac_encoder_close()`.
 - `-Dconst-tables=true` stores those tables as constant data instead. That frees
   about 20 KB of static RAM for about 20 KB more flash, and the first open no longer
   computes them. Encoding can be slower where flash is. On ESP-IDF, a linker fragment

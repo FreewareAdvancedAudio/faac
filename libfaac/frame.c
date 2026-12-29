@@ -633,7 +633,8 @@ static void doHEAACFrame(faacEncStruct *hEncoder, unsigned int realPerCh,
                          float *heHalfRate[MAX_CHANNELS])
 {
     SbrContextProcessFrame(hEncoder->sbrContext, hEncoder->numChannels, hEncoder->isLfeChannel, (int)realPerCh,
-                           (int)hEncoder->flushFrame, hEncoder->freqBuff, heHalfRate);
+                           (int)hEncoder->flushFrame, hEncoder->freqBuff, heHalfRate,
+                           hEncoder->gpsyInfo.sharedWorkBuffLong);
 }
 
 /* Admission gate: TNS shapes noise along the temporal envelope, so a window
@@ -669,7 +670,7 @@ static int EncodePass(faacEncStruct *hEncoder, CoderInfo *coderInfo, unsigned in
 
     for (channel = 0; channel < numChannels; channel++) {
         BlocQuant(&coderInfo[channel], hEncoder->freqBuff[channel],
-                  &(hEncoder->aacquantCfg));
+                  &(hEncoder->aacquantCfg), hEncoder->gpsyInfo.sharedWorkBuffLong);
     }
 
     /* A common window shares one max_sfb between the two channels. */
@@ -950,7 +951,7 @@ static int encodeFrame(faacEncStruct *hEncoder, int flushing, unsigned char *out
                 continue;
             }
 
-            TnsEncode(&coderInfo[channel], hEncoder->freqBuff[channel]);
+            TnsEncode(&coderInfo[channel], hEncoder->freqBuff[channel], hEncoder->gpsyInfo.sharedWorkBuffLong);
         } else {
             coderInfo[channel].tnsInfo.tnsDataPresent = 0;      /* TNS not used for LFE or short blocks */
         }

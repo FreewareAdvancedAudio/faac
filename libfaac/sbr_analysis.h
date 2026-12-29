@@ -48,7 +48,7 @@ typedef struct SignalAnalysis {
     SignalAnalysisChannel ch[];
 } SignalAnalysis;
 
-void SbrAnalyze(SignalAnalysis *sa, float *fullPtrs[], int nch, const bool *isLfe, int numSamples, struct SBRInfo *sbr);
+void SbrAnalyze(SignalAnalysis *sa, float *fullPtrs[], int nch, const bool *isLfe, int numSamples, struct SBRInfo *sbr, float *work);
 
 #ifdef __cplusplus
 }

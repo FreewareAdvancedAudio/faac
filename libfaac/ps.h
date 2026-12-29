@@ -57,7 +57,8 @@ typedef struct PsCarrier {
 
 /* Mixes undelayed channels into the carrier, which may take the place of the left. The
  * length is a multiple of 512; both channels are overwritten. */
-void PsSpectralDownmix(PsCarrier *, float *, float *, float *, int);
+/* The last argument is SHARED_WORK_LEN of scratch. */
+void PsSpectralDownmix(PsCarrier *, float *, float *, float *, int, float *);
 void PsDownmix(float *, const float *, int);
 
 #if FAAC_ENCODER_PS

@@ -52,7 +52,7 @@ void ResampleEnd(Resampler *r)
 }
 
 /* Contiguous phases let SIMD lanes retain each output's summation order. */
-int Resample(Resampler *r, int input_len)
+int Resample(Resampler *r, int input_len, float *work)
 {
     int output_len = input_len / 2;
     const int H = RESAMPLE_FILTER_LEN - 1;            /* 62 */
@@ -64,10 +64,9 @@ int Resample(Resampler *r, int input_len)
         float *out = r->halfRate[ch];
         float * __restrict hist = r->buf[ch];
 
-        /* Fixed-size buffers to avoid VLA (MSVC portability): history + one
-         * full-rate HE frame (2 * FRAME_LEN input samples). */
-        float even[FRAME_LEN + RESAMPLE_FILTER_LEN / 2];
-        float odd[FRAME_LEN + RESAMPLE_FILTER_LEN / 2];
+        /* Each holds history + half of one full-rate HE frame. */
+        float * __restrict even = work;
+        float * __restrict odd = work + FRAME_LEN + RESAMPLE_FILTER_LEN / 2;
         float next_hist[RESAMPLE_FILTER_LEN - 1];
         int save_hist = input_len - H < output_len;
 

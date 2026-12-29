@@ -237,10 +237,9 @@ static void huffcode_write(const int * __restrict qs, int len, int bnum, CoderIn
  * section. qs holds the regular bands' values back to back, and book[] the
  * lowest book that covers each one's peak. State 0 stands for the band's
  * own zero/PNS/intensity book. Emits the codewords once the books are known. */
-void huffbook(CoderInfo *coder, const int *qs)
+void huffbook(CoderInfo *coder, const int *qs, unsigned char (*from)[HUFFBOOK_STATES])
 {
-    enum { NSTATE = HCB_ESC + 1 };
-    unsigned char from[MAX_SCFAC_BANDS][NSTATE];
+    enum { NSTATE = HUFFBOOK_STATES };
     int header = 4 + ((coder->block_type == ONLY_SHORT_WINDOW) ? 3 : 5);
     int g, b, k, off = 0;
 

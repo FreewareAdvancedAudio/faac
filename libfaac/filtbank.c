@@ -51,7 +51,7 @@ int FilterBankInit(faacEncStruct* hEncoder)
         hEncoder->coderInfo[channel].s = (uint32_t *)(block + history + FRAME_LEN);
     }
 
-    hEncoder->gpsyInfo.sharedWorkBuffLong = (float*)AllocMemory(2*BLOCK_LEN_LONG*sizeof(float));
+    hEncoder->gpsyInfo.sharedWorkBuffLong = (float*)AllocMemory(SHARED_WORK_LEN * sizeof(float));
     return hEncoder->gpsyInfo.sharedWorkBuffLong != NULL;
 }
 
