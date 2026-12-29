@@ -22,6 +22,9 @@ Unreleased
 	* libfaad smooths the gains of the high band over time slots, as the
 	  standard asks for, instead of whole envelopes. HE-AAC streams that turn
 	  smoothing on sounded wrong there, often 1 to 3 dB too loud
+	* libfaad follows the standard for the phase between the channels of
+	  HE-AAC v2. Low tones came out with the wrong phase, and phase that
+	  stops now fades out
 	* libfaad recovers from lost and damaged HE-AAC frames, as they occur in
 	  radio reception. The treble no longer bursts out after a gap, and with
 	  Parametric Stereo a damaged frame no longer spoils all sound after it

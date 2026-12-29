@@ -232,6 +232,41 @@ static void test_ps_tone_level_and_channels(void)
     free(in);
 }
 
+/* Phase of one tone in degrees, over whole periods. */
+static double tone_phase(const int16_t *pcm, uint32_t channel, size_t from, size_t to, double hz, double rate)
+{
+    double re = 0, im = 0;
+    for (size_t i = from; i < to; i++) {
+        re += pcm[2 * i + channel] * cos(2.0 * M_PI * hz * (double)i / rate);
+        im -= pcm[2 * i + channel] * sin(2.0 * M_PI * hz * (double)i / rate);
+    }
+    return atan2(im, re) * 180.0 / M_PI;
+}
+
+static void test_ps_phase(void)
+{
+    enum { RATE = 48000, FRAMES = RATE * 3 };
+    /* 70 Hz reaches into the images of negative frequencies, 250 Hz does not. */
+    const double hz[2] = { 70.0, 250.0 };
+    int16_t *in = (int16_t *)calloc((size_t)FRAMES * 2, sizeof(int16_t));
+    FT_REQUIRE(in);
+    for (int t = 0; t < 2; t++) {
+        for (uint32_t i = 0; i < FRAMES; i++) {
+            in[2 * i] = (int16_t)(8192.0 * sin(2.0 * M_PI * hz[t] * i / RATE));
+            in[2 * i + 1] = (int16_t)(-8192.0 * cos(2.0 * M_PI * hz[t] * i / RATE)); /* 90 degrees later */
+        }
+        decoded d = roundtrip(FAAC_OBJ_HE_AAC_V2, RATE, 2, 32000, in, FRAMES);
+        FT_CHECK(d.flags & FAAD_FRAME_PS);
+        size_t from = RATE, to = RATE * 2;
+        double between = tone_phase(d.pcm, 0, from, to, hz[t], RATE) - tone_phase(d.pcm, 1, from, to, hz[t], RATE);
+        if (between < -180.0) between += 360.0;
+        if (between > 180.0) between -= 360.0;
+        FT_CHECK_NEAR(between, 90.0, 4.0);
+        free(d.pcm);
+    }
+    free(in);
+}
+
 static void test_silence_ps(void)
 {
     enum { RATE = 48000, FRAMES = RATE };
@@ -445,6 +480,8 @@ int main(int argc, char **argv)
         test_alignment_ps(48000, 16000, "PS 48k");
     if (ps && (all || strcmp(argv[1], "ps-tone-level-and-channels") == 0))
         test_ps_tone_level_and_channels();
+    if (ps && (all || strcmp(argv[1], "ps-phase") == 0))
+        test_ps_phase();
     if (ps && (all || strcmp(argv[1], "ps-silence") == 0))
         test_silence_ps();
 
@@ -460,10 +497,11 @@ int main(int argc, char **argv)
         || strcmp(argv[1], "he-aac-damaged-core") == 0
         || strcmp(argv[1], "align-ps-48000") == 0
         || strcmp(argv[1], "ps-tone-level-and-channels") == 0
+        || strcmp(argv[1], "ps-phase") == 0
         || strcmp(argv[1], "ps-silence") == 0)
         return ft_done();
 
 invalid_case:
-    fprintf(stderr, "usage: %s [all|align-lc-44100|align-lc-48000|align-he-48000|align-he-32000|tone-level-and-channels|silence|he-aac-band|he-aac-downsampled|he-aac-lost-frames|he-aac-damaged-core|align-ps-48000|ps-tone-level-and-channels|ps-silence]\n", argv[0]);
+    fprintf(stderr, "usage: %s [all|align-lc-44100|align-lc-48000|align-he-48000|align-he-32000|tone-level-and-channels|silence|he-aac-band|he-aac-downsampled|he-aac-lost-frames|he-aac-damaged-core|align-ps-48000|ps-tone-level-and-channels|ps-phase|ps-silence]\n", argv[0]);
     return 2;
 }

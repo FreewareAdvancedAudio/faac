@@ -494,6 +494,7 @@ static void ps_mixing_matrices(PSState *ps)
     int8_t iid_m[PS_MAX_ENV][PS_NR_PAR], icc_m[PS_MAX_ENV][PS_NR_PAR], ipd_m[PS_MAX_ENV][PS_NR_PAR], opd_m[PS_MAX_ENV][PS_NR_PAR];
     float (*H)[2][PS_MAX_ENV + 1][PS_NR_PAR] = ps->H; /* [matrix entry][re/im][border][band] */
 
+    ps->phase_mix = ps->enable_ipdopd ? 2 : ps->phase_mix >> 1;
     if (ps->num_env_old) {
         for (int i = 0; i < 4; i++)
             for (int c = 0; c < 2; c++)
@@ -559,24 +560,24 @@ static void ps_mix_slot(PSState *ps, int n, float l[PS_NR_BANDS][2], float r[PS_
     float h[PS_NR_PAR][4], hI[PS_NR_PAR][4], hF[PS_NR_PAR][4];
     for (int b = 0; b < ps_nr_par_bands[is34]; b++)
         for (int i = 0; i < 4; i++) h[b][i] = H[i][0][e][b] + (H[i][0][e + 1][b] - H[i][0][e][b]) * t;
-    if (ps->enable_ipdopd) {
+    if (ps->phase_mix) {
         for (int b = 0; b < ps_nr_par_bands[is34]; b++)
             for (int i = 0; i < 4; i++) {
                 hI[b][i] = H[i][1][e][b] + (H[i][1][e + 1][b] - H[i][1][e][b]) * t;
-                hF[b][i] = -H[i][1][e][b] + (H[i][1][e + 1][b] + H[i][1][e][b]) * t;
+                hF[b][i] = -hI[b][i];
             }
     }
 
     for (int k = 0; k < ps_nr_bands[is34]; k++) {
         const float *hb = h[k_to_b[k]];
         float lr = l[k][0], li = l[k][1], rr = r[k][0], ri = r[k][1];
-        if (!ps->enable_ipdopd) {
+        if (!ps->phase_mix) {
             l[k][0] = hb[0] * lr + hb[2] * rr; l[k][1] = hb[0] * li + hb[2] * ri;
             r[k][0] = hb[1] * lr + hb[3] * rr; r[k][1] = hb[1] * li + hb[3] * ri;
         } else {
-            /* the phase runs the other way in the bands whose sub-band
-             * order the hybrid split reversed */
-            bool flip = (is34 && k >= 9 && k <= 13) || (!is34 && k <= 1);
+            /* the lowest negative frequencies are images of the positive
+             * ones, so their phase runs the other way */
+            bool flip = is34 ? k >= 9 && k <= 11 : k <= 1;
             const float *hi = flip ? hF[k_to_b[k]] : hI[k_to_b[k]];
             l[k][0] = hb[0] * lr + hb[2] * rr - hi[0] * li - hi[2] * ri;
             l[k][1] = hb[0] * li + hb[2] * ri + hi[0] * lr + hi[2] * rr;

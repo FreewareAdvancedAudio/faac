@@ -297,6 +297,7 @@ typedef struct {
     int8_t  ipd_par[PS_MAX_ENV][PS_NR_PAR];
     int8_t  opd_par[PS_MAX_ENV][PS_NR_PAR];
     bool    is34, is34_old;
+    uint8_t phase_mix;      /* 2: the frame has phase, 1: it fades out the last one, 0: none */
 
     float   in_buf[5][PS_IN_SLOTS + 6][2];                  /* hybrid analysis history */
     /* Decorrelator history, only what a frame leaves for the next: the

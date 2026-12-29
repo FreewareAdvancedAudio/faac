@@ -182,11 +182,64 @@ static void test_parameter_deltas_and_previous_envelope(void)
     free(dec);
 }
 
+/* One frame at the default IID and ICC, which pass the input to both channels,
+ * with a constant tone in one QMF band: the left channel is the input turned
+ * by the phase. Returns the largest error against a blend from one phase, in
+ * real and imaginary parts, to another. */
+static float phase_frame_error(struct faad_decoder *dec, bool phase, int band,
+                               const float from[2], const float to[2])
+{
+    PSState *ps = dec->ps;
+    float error = 0.0f;
+    ps->num_env_old = ps->num_env;
+    ps->num_env = 1;
+    ps->border[0] = -1;
+    ps->border[1] = PS_QMF_SLOTS - 1;
+    ps->enable_ipdopd = phase;
+    memset(ps->opd_par, phase ? 2 : 0, sizeof(ps->opd_par)); /* a quarter turn */
+    ps_frame_begin(dec, 64);
+    for (int n = 0; n < PS_QMF_SLOTS; n++) {
+        float X[64][2] = { { 0 } }, L[64][2], R[64][2];
+        X[band][0] = 1.0f;
+        ps_frame_input(dec, n, X);
+        ps_slot(dec, n, X, L, R);
+        float t = (float)(n + 1) / PS_QMF_SLOTS;
+        for (int c = 0; c < 2; c++)
+            error = fmaxf(error, fabsf(L[band][c] - (from[c] + (to[c] - from[c]) * t)));
+    }
+    return error;
+}
+
+/* ISO/IEC 14496-3 §8.6.4.6.4: the phase fades out over the first envelope
+ * without it. */
+static void test_phase_stops(bool is34, int band)
+{
+    static const float none[2] = { 1.0f, 0.0f }, quarter[2] = { 0.0f, 1.0f };
+    struct faad_decoder *dec = calloc(1, sizeof(*dec));
+    PSState *ps = calloc(1, sizeof(*ps));
+    assert(dec != NULL && ps != NULL);
+    dec->ps = ps;
+    ps->is34 = ps->is34_old = is34;
+    ps->enable_iid = true;
+    ps->nr_iid_par = is34 ? 34 : 20;
+    ps->nr_ipdopd_par = is34 ? 17 : 11;
+    init_ps_tables();
+    for (int i = 0; i < 3; i++) phase_frame_error(dec, true, band, quarter, quarter);
+    assert(phase_frame_error(dec, true, band, quarter, quarter) < 1e-3f);
+    assert(phase_frame_error(dec, false, band, quarter, none) < 1e-3f);
+    assert(phase_frame_error(dec, false, band, none, none) < 1e-3f);
+    free(ps);
+    free(dec);
+}
+
 int main(void)
 {
     test_layout(1, false);
     test_layout(2, true);
     test_invalid_headers_reset_ps_state();
     test_parameter_deltas_and_previous_envelope();
+    test_phase_stops(false, 5);
+    test_phase_stops(true, 5);
+    test_phase_stops(true, 1);
     return 0;
 }
