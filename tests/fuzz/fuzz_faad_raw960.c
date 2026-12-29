@@ -141,7 +141,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     info.struct_size = sizeof(info);
     if (faad_decoder_get_info(dec, &info) != FAAD_OK)
         abort();
-    if (info.flags & ~(FAAD_STREAM_FORMAT_KNOWN | FAAD_STREAM_DRC_REF_LEVEL))
+    if (info.flags & ~(FAAD_STREAM_FORMAT_KNOWN | FAAD_STREAM_DRC_REF_LEVEL | FAAD_STREAM_SBR_HEADER))
         abort();
     if (decoded && !(info.flags & FAAD_STREAM_FORMAT_KNOWN))
         abort();

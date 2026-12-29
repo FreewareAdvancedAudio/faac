@@ -1193,6 +1193,14 @@ FAADAPI faad_status faad_decoder_get_info(const faad_decoder *decoder, faad_stre
     info.sample_rate = decoder->core_sample_rate << up;
     info.frame_samples = (FRAME_IS_960(decoder) ? 960 : 1024) << up;
     info.channels = decoder->num_channels;
+#ifndef FAAD_DISABLE_SBR
+    bool sbr_header = decoder->sbr_el && decoder->sbr_el[0].header_present;
+#ifndef FAAD_DISABLE_PS
+    /* PS data that cannot be decoded yet leaves the channel count open */
+    if (decoder->ps && !decoder->ps_seen) sbr_header = false;
+#endif
+    if (sbr_header) info.flags |= FAAD_STREAM_SBR_HEADER;
+#endif
 #ifndef FAAD_DISABLE_PS
     if (decoder->ps_seen && info.channels == 1) info.channels = 2;
 #endif

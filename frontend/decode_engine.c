@@ -77,6 +77,7 @@ typedef struct {
     uint64_t total_pcm_bytes;
 
     bool is_mp4;
+    bool live;              /* piped ADTS, which may arrive in real time */
     bool gapless;
     bool delay_includes_decoder;
     uint32_t samples_to_skip;
@@ -638,7 +639,8 @@ static bool pcm_writer_release(PCMWriter *w, faad_decoder *dec, faad_stream_info
  * joined before its first SBR header starts as mono and becomes stereo at the
  * header if it is HE-AAC v2. So does an MP4 file whose PS data starts late.
  * Hold the first mono frames until the count settles, then write them as
- * stereo. */
+ * stereo. A live stream waits only for its first SBR header, so that mono
+ * radio starts soon. */
 static bool pcm_writer_write_frame(PCMWriter *w, faad_decoder *dec, faad_stream_info *sinfo,
                                    const MP4Track *track, uint32_t flags, uint8_t *outbuf,
                                    uint32_t bytes_written, uint32_t *sample_rate,
@@ -649,6 +651,8 @@ static bool pcm_writer_write_frame(PCMWriter *w, faad_decoder *dec, faad_stream_
                                      sample_rate, num_channels, obj_type);
     update_stream_info(dec, sinfo, flags, sample_rate, num_channels, obj_type);
     uint32_t settle = w->is_mp4 ? SETTLE_FRAMES_MP4 : SETTLE_FRAMES;
+    if (w->live && faad_decoder_get_info(dec, sinfo) == FAAD_OK && (sinfo->flags & FAAD_STREAM_SBR_HEADER))
+        settle = 0;
     if (*num_channels == 1 && (flags & FAAD_FRAME_SBR) && w->held_frames < settle)
         return pcm_writer_hold_frame(w, outbuf, bytes_written, flags);
     if (!pcm_writer_release(w, dec, sinfo, track, sample_rate, num_channels, obj_type)) return false;
@@ -1073,6 +1077,7 @@ int run_decoding_session_ext(const decode_options_t *opts,
             ret_status = DECODE_ERROR;
             goto cleanup;
         }
+        writer.live = fin == stdin && !is_mp4;
         writer.delay_includes_decoder = track.delay_includes_decoder;
         if (write_stdout) quiet = true;
     }

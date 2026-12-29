@@ -399,7 +399,7 @@ change it later. Set `struct_size` once; the library writes back the populated s
 | `frame_samples` | Samples/channel per frame: 1024, or 960 for DAB+ streams, doubled (2048 or 1920) with upsampled SBR |
 | `max_output_bytes` | Lifetime PCM capacity, including implicit SBR/PS |
 | `channel_mask` | WAVE speaker mask; 0 for an unknown layout |
-| `flags` | `FAAD_STREAM_FORMAT_KNOWN`, `FAAD_STREAM_DRC_REF_LEVEL` |
+| `flags` | `FAAD_STREAM_FORMAT_KNOWN`, `FAAD_STREAM_DRC_REF_LEVEL`, `FAAD_STREAM_SBR_HEADER` (HE-AAC that is still mono by then normally stays mono) |
 | `drc_ref_level` | Program reference level in dBFS (-23.0 for a stream written with libfaac `drc_ref_level` -23); valid only with `FAAD_STREAM_DRC_REF_LEVEL` |
 
 The optional `frame_flags` output reports:

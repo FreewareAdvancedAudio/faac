@@ -37,6 +37,9 @@ is given; when piping PCM to stdout ("\-w" or "\-o \-"), progress updates are au
 ADTS and MP4 input support files larger than 4 GiB.
 ADTS input is decoded incrementally; MP4 input from a pipe is spooled to a
 temporary file before decoding.
+Mono HE\-AAC may turn out to be stereo, so up to 40 frames (ADTS) or 128 (MP4)
+are held back at the start. ADTS from a pipe is held only until its first SBR
+header.
 .TP
 .BR -o ,\  --output\ <\fIfile\fP>
 Set output filename.

@@ -13,7 +13,8 @@
 # Lesser General Public License for more details.
 
 """An HE-AAC ADTS stream joined between SBR headers keeps one output format,
-and a joined HE-AAC v2 stream is stereo from its first sample.
+and a joined HE-AAC v2 stream is stereo from its first sample. A mono stream
+from a pipe plays as soon as its first SBR header arrives.
 
 Usage: test_faad_late_join.py <faac> <faad> <ps: true|false>
 """
@@ -23,19 +24,20 @@ import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import wave
 
 import harness
 
 
-def write_wav(path, rate, seconds):
+def write_wav(path, rate, seconds, channels=2):
     with wave.open(path, 'wb') as w:
-        w.setnchannels(2)
+        w.setnchannels(channels)
         w.setsampwidth(2)
         w.setframerate(rate)
         w.writeframes(b''.join(
             struct.pack('<hh', int(6000 * math.sin(2 * math.pi * 440 * i / rate)),
-                        int(6000 * math.sin(2 * math.pi * 660 * i / rate)))
+                        int(6000 * math.sin(2 * math.pi * 660 * i / rate)))[:2 * channels]
             for i in range(rate * seconds)))
 
 
@@ -51,6 +53,25 @@ def adts_frames(data):
 def wav_info(path):
     with wave.open(path, 'rb') as w:
         return w.getframerate(), w.getnchannels(), w.getnframes()
+
+
+def plays_live(faad, data):
+    """Whether faad writes audio while its input pipe is still open."""
+    p = subprocess.Popen([faad, '-f', 'raw', '-o', '-', '-'], stdin=subprocess.PIPE,
+                         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    got = []
+    reader = threading.Thread(target=lambda: got.append(p.stdout.read(1)))
+    reader.start()
+    p.stdin.write(data)
+    p.stdin.flush()
+    reader.join(20)
+    live = not reader.is_alive()
+    p.stdin.close()
+    reader.join()
+    p.stdout.read()
+    p.stdout.close()
+    p.wait()
+    return live and got[0] != b''
 
 
 def main():
@@ -81,6 +102,15 @@ def main():
             got = wav_info(out)
             assert got[:2] == (rate, channels), (skip, got, r.stderr.decode(errors='replace'))
             assert got[2] >= (len(frames) - skip - 1) * 2048, (skip, got, r.stderr.decode(errors='replace'))
+        mono_src = os.path.join(d, 'mono.wav')
+        write_wav(mono_src, 48000, 2, channels=1)
+        mono = os.path.join(d, 'mono.aac')
+        r = subprocess.run([faac, '--profile', 'he-v1', '-b', '32', '--stream-format', 'adts',
+                            '-o', mono, mono_src], capture_output=True)
+        assert r.returncode == 0, r.stderr.decode(errors='replace')
+        # The first frame carries a header; 20 frames are fewer than a file waits for.
+        assert plays_live(faad, b''.join(adts_frames(open(mono, 'rb').read())[:20]))
+
         if with_ps:
             ps = os.path.join(d, 'ps.aac')
             r = subprocess.run([faac, '--profile', 'he-v2', '-b', '24', '--stream-format', 'adts',

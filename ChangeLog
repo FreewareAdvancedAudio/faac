@@ -36,6 +36,9 @@ Unreleased
 	  This changes the sound above the crossover slightly
 	* faad decodes MP4 files that start as mono HE-AAC and turn stereo within
 	  the first 128 frames. It stopped with an error when writing WAV
+	* faad plays mono HE-AAC radio from a pipe sooner. It waited 40 frames,
+	  about 2 seconds, in case the stream turned out to be stereo. libfaad
+	  reports the first SBR header as FAAD_STREAM_SBR_HEADER
 	* faac, faad and faam load the system's locale only when a tag has to be
 	  converted, which saves up to about half a megabyte of memory on Linux
 	* libfaac needs less memory. A stereo encoder at 48 kHz takes 66 instead
@@ -48,6 +51,10 @@ Unreleased
 	  instructions, as frames that turn out too large take fewer passes.
 	  Music gains about 5% in CBR at 256 kbit/s
 	* CBR no longer exceeds the decoder's buffer by a few bits in rare frames
+	* CBR no longer writes near-silent HE-AAC v2 files at high bitrates. The
+	  limit is now that of one channel, 144 kbit/s at 48 kHz
+	* faam edits the tags of an MP4 file that was cut short without breaking
+	  the audio that is left
 	* Loud attacks in 7.1 at a very high VBR quality no longer end the encode
 	  with an error
 	* The lookup tables of libfaad take 9 KB less static RAM, and those of

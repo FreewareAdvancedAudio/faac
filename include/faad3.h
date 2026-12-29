@@ -183,6 +183,7 @@ typedef struct faad_config {
 enum faad_stream_flag {
     FAAD_STREAM_FORMAT_KNOWN  = 1u << 0,
     FAAD_STREAM_DRC_REF_LEVEL = 1u << 1, /* drc_ref_level carries a valid program reference level */
+    FAAD_STREAM_SBR_HEADER    = 1u << 2, /* first SBR header read; HE-AAC still mono by now normally stays mono */
     FAAD_STREAM_FLAG_MAX      = 0x7fffffff
 };
 
