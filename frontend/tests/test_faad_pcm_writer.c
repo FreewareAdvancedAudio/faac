@@ -121,6 +121,43 @@ static int check_headers(const char *path)
     return 0;
 }
 
+/* A mono HE-AAC MP4 file whose stereo starts late is written as stereo from its
+ * first sample, both channels carrying the mono signal until then. */
+static int check_late_stereo(const char *path, bool raw, uint32_t mono_frames)
+{
+    PCMWriter w;
+    if (!pcm_writer_open(&w, path, false, raw, 16, false, true, false, 0, 0)) return 1;
+    uint32_t rate = 48000, channels = 1;
+    enum faad_object_type object = FAAD_OBJ_HE_AAC_V1;
+    faad_stream_info info = { .struct_size = sizeof(info), .sample_rate = rate, .channels = 1 };
+    MP4Track track = {0};
+    bool ok = true;
+    for (uint32_t i = 0; ok && i < mono_frames; i++) {
+        uint16_t mono = (uint16_t)(256 + i);
+        ok = pcm_writer_write_frame(&w, NULL, &info, &track, FAAD_FRAME_SBR, (uint8_t *)&mono,
+                                    sizeof(mono), &rate, &channels, &object);
+    }
+    uint16_t stereo[2] = { 0x0506, 0x0708 };
+    info.channels = channels = 2;
+    ok = ok && pcm_writer_write_frame(&w, NULL, &info, &track, FAAD_FRAME_SBR | FAAD_FRAME_PS,
+                                      (uint8_t *)stereo, sizeof(stereo), &rate, &channels, &object);
+    ok = ok && pcm_writer_finish(&w, rate, channels);
+    pcm_writer_close(&w);
+    FILE *f = ok ? cli_fopen(path, "rb") : NULL;
+    if (!f) return 1;
+    uint64_t header_bytes = raw ? 0 : 80, length;
+    ok = cli_fsize(f, &length) && length == header_bytes + 4 * ((uint64_t)mono_frames + 1) &&
+         cli_fseek(f, header_bytes);
+    uint16_t got[2];
+    for (uint32_t i = 0; ok && i <= mono_frames; i++) {
+        uint16_t left = i < mono_frames ? (uint16_t)(256 + i) : 0x0506;
+        uint16_t right = i < mono_frames ? left : 0x0708;
+        ok = fread(got, 1, 4, f) == 4 && le16toh(got[0]) == left && le16toh(got[1]) == right;
+    }
+    fclose(f);
+    return ok ? 0 : 1;
+}
+
 /* A PCE keeps element order and reports no speaker mask. Exercise the
  * writer boundary with that decoder metadata and with standard layouts. */
 static int check_channel_masks(const char *path)
@@ -158,6 +195,7 @@ static int check_channel_masks(const char *path)
 int main(int argc, char **argv)
 {
     if (argc != 2) return 1;
+    if (check_late_stereo(argv[1], false, 100) || check_late_stereo(argv[1], true, 100)) return 1;
 #ifndef _WIN32
     if (!sparse_files_supported(argv[1])) {
         fprintf(stderr, "skipping large PCM writer checks: no sparse file support\n");

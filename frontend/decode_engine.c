@@ -59,6 +59,10 @@ typedef struct {
  * header of a stream follows within about 30 frames. */
 #define SETTLE_FRAMES 40
 
+/* An MP4 file may start as mono HE-AAC and get its first PS data later. Files
+ * are not played live, so they can be held for longer. */
+#define SETTLE_FRAMES_MP4 128
+
 typedef struct {
     FILE *fout;
     char *io_buf;
@@ -85,11 +89,11 @@ typedef struct {
     uint64_t data_offset;
     PCMFifo fifo;
 
-    /* Mono ADTS output held until the channel count settles */
+    /* Mono output held until the channel count settles */
     uint8_t *held;
     uint32_t held_bytes;
-    uint32_t held_len[SETTLE_FRAMES];
-    uint32_t held_flags[SETTLE_FRAMES];
+    uint32_t held_len[SETTLE_FRAMES_MP4];
+    uint32_t held_flags[SETTLE_FRAMES_MP4];
     uint32_t held_frames;
     bool hold_done;
 } PCMWriter;
@@ -632,18 +636,20 @@ static bool pcm_writer_release(PCMWriter *w, faad_decoder *dec, faad_stream_info
 
 /* WAV and raw PCM output cannot change channel count, and an ADTS stream
  * joined before its first SBR header starts as mono and becomes stereo at the
- * header if it is HE-AAC v2. Hold the first mono frames until the count
- * settles, then write them as stereo. */
+ * header if it is HE-AAC v2. So does an MP4 file whose PS data starts late.
+ * Hold the first mono frames until the count settles, then write them as
+ * stereo. */
 static bool pcm_writer_write_frame(PCMWriter *w, faad_decoder *dec, faad_stream_info *sinfo,
                                    const MP4Track *track, uint32_t flags, uint8_t *outbuf,
                                    uint32_t bytes_written, uint32_t *sample_rate,
                                    uint32_t *num_channels, enum faad_object_type *obj_type)
 {
-    if (w->is_mp4 || w->hold_done)
+    if (w->hold_done)
         return pcm_writer_emit_frame(w, dec, sinfo, track, flags, outbuf, bytes_written,
                                      sample_rate, num_channels, obj_type);
     update_stream_info(dec, sinfo, flags, sample_rate, num_channels, obj_type);
-    if (*num_channels == 1 && (flags & FAAD_FRAME_SBR) && w->held_frames < SETTLE_FRAMES)
+    uint32_t settle = w->is_mp4 ? SETTLE_FRAMES_MP4 : SETTLE_FRAMES;
+    if (*num_channels == 1 && (flags & FAAD_FRAME_SBR) && w->held_frames < settle)
         return pcm_writer_hold_frame(w, outbuf, bytes_written, flags);
     if (!pcm_writer_release(w, dec, sinfo, track, sample_rate, num_channels, obj_type)) return false;
     return pcm_writer_emit_frame(w, dec, sinfo, track, flags, outbuf, bytes_written,

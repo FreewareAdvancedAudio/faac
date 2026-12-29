@@ -31,6 +31,8 @@ Unreleased
 	  They were wrong when the last SBR patch was too narrow to be used
 	* libfaad no longer takes the first part of some HE-AAC frames for an attack.
 	  This changes the sound above the crossover slightly
+	* faad decodes MP4 files that start as mono HE-AAC and turn stereo within
+	  the first 128 frames. It stopped with an error when writing WAV
 	* faac, faad and faam load the system's locale only when a tag has to be
 	  converted, which saves up to about half a megabyte of memory on Linux
 	* libfaac needs less memory. A stereo encoder at 48 kHz takes 66 instead
