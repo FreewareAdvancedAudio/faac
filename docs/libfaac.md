@@ -217,7 +217,7 @@ passed unchanged (sample rate, rate control, peak rate) are not repeated.
 | `short_control` | `FAAC_SHORTCTL_NORMAL` | `NORMAL`, `NOSHORT` (long only) or `NOLONG` (short only) |
 | `channel_layout` | `FAAC_LAYOUT_AAC` | See [Channel order](#channel-order) |
 | `drc_profile` | `FAAC_DRC_OFF` | `FILM`, `FILM_LIGHT`, `MUSIC`, `MUSIC_LIGHT` or `SPEECH` write `dynamic_range_info`; any other nonzero value is `FAAC_ERR_INVALID_ARGUMENT`, and every nonzero value is `FAAC_ERR_UNSUPPORTED` when `FAAC_LIB_DRC` is clear. Decoders apply it only when asked (`faad --drc-cut`, `--drc-boost`, `--drc-target-level`) |
-| `drc_ref_level` | -23.0 | Program reference level in LUFS, -31.75 to 0.0; written as `prog_ref_level` in 0.25 dB steps. Set it to the content's actual loudness: a decoder that normalizes to a target level shifts the output by the target minus this value. Validated in DRC builds only |
+| `drc_ref_level` | -23.0 | How loud the program is, in LUFS, -31.75 to 0.0; written as `prog_ref_level` in 0.25 dB steps with a `drc_profile`. libfaac does not measure it, as it never sees the whole program. Give the real loudness: players that normalize turn the program up or down by any error. Validated in DRC builds only |
 
 ### Resolved info
 

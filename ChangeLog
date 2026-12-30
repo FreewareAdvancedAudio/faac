@@ -11,6 +11,9 @@ Unreleased
 	  libfaad decodes it, where it refused such files
 	* libfaac writes the DRC data after the audio of a frame. The Ittiam
 	  decoder (libxaac) lost sync and played nothing with it in front
+	* faac --drc measures the loudness of a file, where it assumed -23 LUFS
+	  and so made loud music far too loud in players that normalize. Input
+	  from a pipe now needs --drc-ref-level
 	* libfaac needs under 3 KiB of stack on an ESP32-S3, where it took up to
 	  10 KiB. That overflowed small tasks, such as the main one of ESP-IDF,
 	  and corrupted the heap. HE-AAC encodes faster, too

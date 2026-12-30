@@ -90,7 +90,8 @@ typedef struct {
     bool rate_auto;         /* automatic rate selection (the default) */
 
     enum faac_drc_profile drc_profile;
-    float drc_ref_level;
+    bool has_drc_ref_level; /* else a file is measured */
+    float drc_ref_level;    /* LUFS */
 
     bool ignore_wav_length;
     bool overwrite;

@@ -60,6 +60,12 @@ if get_option('encoder') and meson.can_run_host_binaries()
         include_directories: ['..', '../..', '../../include', common_inc, '../../tests'],
         link_with: [libfaac_for_frontend, libfrontend, libfaam_for_frontend],
         dependencies: [frontend_common_dep])
+    test_loudness = executable('test_loudness', 'test_loudness.c',
+        c_args: c_args_list,
+        include_directories: ['..', '../..', '../../include', common_inc],
+        link_with: libfrontend,
+        dependencies: [frontend_common_dep, cc.find_library('m', required: false)])
+    test('test_unit_faac_loudness', test_loudness)
     test('test_integration_faac_encode_engine', test_encode_engine,
         args: [join_paths(meson.current_build_dir(), 'encode-engine-test.wav'),
                join_paths(meson.current_build_dir(), 'encode-engine-test.aac')])
@@ -150,6 +156,11 @@ if get_option('muxer') and get_option('encoder') and get_option('decoder') and m
 
     test('test_e2e_faam_metadata_cli', find_program('python3'),
         args: [files('test_faam_metadata_cli.py'), faam, test_faam_metadata])
+endif
+
+if encoder_drc and get_option('encoder') and get_option('decoder') and get_option('decoder-drc') and meson.can_run_host_binaries()
+    test('test_e2e_faac_drc', find_program('python3'),
+        args: [files('test_faac_drc_cli.py'), faac, faad], timeout: 60)
 endif
 
 if get_option('resampler') and meson.can_run_host_binaries()

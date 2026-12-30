@@ -267,11 +267,10 @@ typedef struct faac_params {
     enum faac_rate_control  rate_control;  /* see enum; zero selects ABR */
 
     enum faac_drc_profile   drc_profile;   /* FAAC_DRC_OFF (default) or a line-mode profile */
-    float                   drc_ref_level; /* program reference level of the content in LUFS
-                                              [-31.75, 0.0]; faac_params_init() sets -23.0. The
-                                              profile's null band is centered on it, and it is
-                                              written as prog_ref_level, whose field is nominally
-                                              dBFS */
+    float                   drc_ref_level; /* how loud the whole program is, in LUFS [-31.75, 0.0];
+                                              faac_params_init() sets -23.0. Written only with a
+                                              drc_profile, whose null band is centered on it.
+                                              Players trust it, so give the real loudness */
 } faac_params;
 
 /* Upper bound on faac_params.peak_bit_rate: far above any real stream rate, and

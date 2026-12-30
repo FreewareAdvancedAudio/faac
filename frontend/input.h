@@ -38,6 +38,7 @@ typedef struct
   bool bounded_data;
   bool bigendian;
   bool isfloat;
+  uint64_t mark, mark_remaining; /* set by wav_mark() */
   uint32_t channel_mask; /* WAVE_FORMAT_EXTENSIBLE speaker mask; 0 when absent */
 } pcmfile_t;
 
@@ -73,6 +74,14 @@ bool wav_native_ok(const pcmfile_t *sndf);
 
 /* Read up to num samples without conversion; returns the number read. */
 size_t wav_read_native(pcmfile_t *sndf, void *buf, size_t num);
+
+/* The speakers FAAC reads the channels as: those of the mask if it has that
+   layout, else those of the channel count. */
+uint32_t wav_layout_mask(uint16_t channels, uint32_t mask);
+
+/* Marks the start of the PCM, and returns there. False for a pipe. */
+bool wav_mark(pcmfile_t *sndf);
+bool wav_rewind(pcmfile_t *sndf);
 
 #define WAV_MAX_LAYOUT_CHANNELS 8
 

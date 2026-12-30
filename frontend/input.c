@@ -587,6 +587,34 @@ size_t wav_read_native(pcmfile_t *sndf, void *buf, size_t num)
   return got;
 }
 
+uint32_t wav_layout_mask(uint16_t channels, uint32_t mask)
+{
+  enum faac_channel_layout layout;
+  if (wav_find_layout(channels, mask, &layout))
+    return mask;
+  for (size_t i = 0; i < sizeof(layouts) / sizeof(layouts[0]); i++)
+    if (layouts[i].layout == FAAC_LAYOUT_WAV && faac_popcount32(layouts[i].mask) == channels)
+      return layouts[i].mask;
+  return 0;
+}
+
+bool wav_mark(pcmfile_t *sndf)
+{
+  /* stdin counts as a pipe even when redirected from a file. */
+  if (sndf->f == stdin)
+    return false;
+  sndf->mark = cli_ftell(sndf->f);
+  sndf->mark_remaining = sndf->data_remaining;
+  return sndf->mark != UINT64_MAX && cli_fseek(sndf->f, sndf->mark);
+}
+
+bool wav_rewind(pcmfile_t *sndf)
+{
+  clearerr(sndf->f);
+  sndf->data_remaining = sndf->mark_remaining;
+  return cli_fseek(sndf->f, sndf->mark);
+}
+
 int wav_close(pcmfile_t *sndf)
 {
   int i = fclose(sndf->f);

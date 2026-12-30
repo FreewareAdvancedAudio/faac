@@ -160,10 +160,10 @@ static const help_t help_io[] = {
      "Overwrite existing output file",
      NULL},
     {"--drc <profile>",
-     "Write dynamic range control metadata: off (default), film, film-light, music, music-light or speech.",
-     "The -light profiles use a wider null band. Needs an encoder built with encoder-drc. Apply on decode with faad --drc-cut, --drc-boost and --drc-target-level."},
+     "Let players even out loud and quiet parts, at night or on a small speaker: off (default), music, music-light, film, film-light or speech",
+     "Writes dynamic range control (DRC) data; the audio stays as it is until a player is asked to use it (faad --drc-cut and --drc-boost). Measures the loudness first, so a file is read twice. Needs an encoder built with encoder-drc."},
     {"--drc-ref-level <LUFS>",
-     "Program reference level of the content in LUFS (default: -23.0; range: -31.75 to 0.0). Requires --drc. Set it to the content's actual loudness: decoders that normalize to a target shift the output by the target minus this level.", NULL},
+     "How loud the input is, instead of measuring it (range: -31.75 to 0.0). Requires --drc, and is needed for input from a pipe.", NULL},
     {NULL, NULL, NULL}
 };
 
@@ -404,7 +404,6 @@ int main(int argc, char *argv[])
     bool quality_given = false;
     bool bitrate_given = false;
     bool drc_given = false;
-    bool drc_ref_level_given = false;
     const char *dieMessage = NULL;
     int ret = 0;
 
@@ -836,15 +835,15 @@ int main(int argc, char *argv[])
             }
             break;
         case OPT_DRC_REF_LEVEL:
-            drc_ref_level_given = true;
             {
                 char *endptr = NULL;
                 float val = strtof(optarg, &endptr);
-                if (!optarg || *optarg == '\0' || *endptr != '\0' || val < -31.75f || val > 0.0f) {
+                if (!optarg || *optarg == '\0' || *endptr != '\0' || !(val >= -31.75f && val <= 0.0f)) {
                     fprintf(stderr, "Invalid --drc-ref-level '%s' (expected LUFS value in range -31.75 to 0.0)\n", optarg);
                     return 1;
                 }
                 opts.drc_ref_level = val;
+                opts.has_drc_ref_level = true;
             }
             break;
         case HELP_QUAL:
@@ -879,7 +878,7 @@ int main(int argc, char *argv[])
     if (!dieMessage && quality_given && bitrate_given)
         dieMessage = "-q and -b are exclusive; use --cap-rate to bound VBR.\n";
 
-    if (!dieMessage && drc_ref_level_given && !drc_given)
+    if (!dieMessage && opts.has_drc_ref_level && !drc_given)
         dieMessage = "--drc-ref-level requires --drc\n";
 
     if (dieMessage)

@@ -40,6 +40,7 @@
 #include "mp4write.h"
 #include "charset.h"
 #include "cli_io.h"
+#include "loudness.h"
 #include <faar.h>
 
 void init_encode_options(encode_options_t *opts)
@@ -61,7 +62,6 @@ void init_encode_options(encode_options_t *opts)
     opts->bit_rate = DEFAULT_ABR_KBPS * 1000;
     opts->rate_auto = true;
     opts->resample_rate = UINT32_MAX;
-    opts->drc_ref_level = -23.0f;
     opts->raw_bits = 16;
     opts->raw_rate = 44100;
     opts->raw_endian = true;
@@ -330,10 +330,10 @@ static char *format_encoding_params(const encode_options_t *opts, const faac_enc
     else if (opts->shortctl == FAAC_SHORTCTL_NOLONG)
         ADD(", nolong");
 
-    if (opts->drc_profile != FAAC_DRC_OFF) {
+    if (info->drc_profile != FAAC_DRC_OFF) {
         static const char *prof_names[] = { "off", "film", "film-light", "music", "music-light", "speech" };
         if ((int)opts->drc_profile >= 1 && (int)opts->drc_profile <= 5)
-            ADD(", drc %s (ref %.2f LUFS)", prof_names[opts->drc_profile], opts->drc_ref_level);
+            ADD(", drc %s (ref %.2f LUFS)", prof_names[opts->drc_profile], info->drc_ref_level);
     }
 #undef ADD
 
@@ -477,6 +477,32 @@ int run_encoding_session(const encode_options_t *opts,
     cbs.progress_cb = progress_cb;
     cbs.user_data = user_data;
     return run_encoding_session_ext(opts, &cbs);
+}
+
+/* Measures the whole file, then goes back to its start. False if reading fails;
+   *found says whether there is a loudness. */
+static bool measure_loudness(pcmfile_t *infile, int *chanmap, bool ignore_length, float *lufs, bool *found)
+{
+    enum { CHUNK = 4096 };
+    const uint16_t channels = (uint16_t)infile->channels;
+    uint64_t left = infile->samples > 0 && !ignore_length ? (uint64_t)infile->samples : UINT64_MAX;
+    float *buf = malloc(sizeof(float) * CHUNK * channels);
+    loudness_meter *meter = loudness_open(infile->samplerate, channels, wav_layout_mask(channels, infile->channel_mask));
+    bool ok = buf && meter;
+    while (ok && left)
+    {
+        size_t frames = wav_read_float32(infile, buf, (size_t)CHUNK * channels, chanmap) / channels;
+        if (frames > left)
+            frames = (size_t)left;
+        if (!frames)
+            break;
+        loudness_add(meter, buf, frames * channels);
+        left -= frames;
+    }
+    *found = ok && loudness_result(meter, lufs);
+    loudness_close(meter);
+    free(buf);
+    return ok && wav_rewind(infile);
 }
 
 /* The library alone resolves FAAC_OBJ_AUTO, so ask an encoder opened at the
@@ -632,8 +658,28 @@ int run_encoding_session_ext(const encode_options_t *opts,
         params.quality = 0;
     }
 
-    params.drc_profile = opts->drc_profile;
-    params.drc_ref_level = opts->drc_ref_level;
+    if (opts->drc_profile != FAAC_DRC_OFF)
+    {
+        /* Its gains are centered on the loudness, and players trust it. */
+        bool has_loudness = opts->has_drc_ref_level;
+        float loudness = opts->drc_ref_level;
+        if (!has_loudness)
+        {
+            if (!wav_mark(infile))
+                FAIL("--drc cannot measure the loudness of a pipe. Give it with --drc-ref-level, or encode from a file.\n");
+            if (!measure_loudness(infile, chanmap, opts->ignore_wav_length, &loudness, &has_loudness))
+                FAIL("Couldn't measure the loudness of %s\n", opts->input_filename);
+            if (has_loudness)
+                log_msgf(log_cb, user_data, 1, "Loudness: %.1f LUFS\n", loudness);
+            else
+                log_msgf(log_cb, user_data, 1, "Warning: the input is too short or too quiet to measure, so it gets no DRC\n");
+        }
+        if (has_loudness)
+        {
+            params.drc_profile = opts->drc_profile;
+            params.drc_ref_level = loudness < -31.75f ? -31.75f : loudness > 0.0f ? 0.0f : loudness;
+        }
+    }
 
     if (opts->max_bit_rate > 0)
         params.peak_bit_rate = opts->max_bit_rate;
