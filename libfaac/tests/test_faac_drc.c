@@ -42,7 +42,7 @@ static uint32_t fnv1a_hash(const uint8_t *data, size_t len)
 
 /*
  * Simple ADTS DRC bitstream parser for test inspection: reads the FIL element
- * that opens the raw_data_block bit by bit, field by field.
+ * that follows the audio bit by bit, field by field.
  */
 static uint32_t read_bits(const uint8_t *buf, size_t *pos, unsigned n)
 {
@@ -54,7 +54,24 @@ static uint32_t read_bits(const uint8_t *buf, size_t *pos, unsigned n)
     return v;
 }
 
-static bool parse_drc(const uint8_t *buf, size_t pos, float *out_gain, float *out_ref)
+/* Whether only fill, the end marker and byte alignment follow. */
+static bool ends_frame(const uint8_t *buf, size_t pos, size_t bits)
+{
+    while (pos + 3 <= bits) {
+        uint32_t id = read_bits(buf, &pos, 3);
+        if (id == 7) /* ID_END */
+            return bits - pos < 8 && read_bits(buf, &pos, (unsigned)(bits - pos)) == 0;
+        if (id != 6 || pos + 12 > bits)
+            return false;
+        uint32_t cnt = read_bits(buf, &pos, 4);
+        if (cnt == 15)
+            cnt += read_bits(buf, &pos, 8) - 1;
+        pos += 8 * cnt;
+    }
+    return false;
+}
+
+static bool parse_drc_at(const uint8_t *buf, size_t pos, float *out_gain, float *out_ref)
 {
     if (read_bits(buf, &pos, 3) != 6) /* ID_FIL */
         return false;
@@ -89,12 +106,23 @@ static bool parse_drc(const uint8_t *buf, size_t pos, float *out_gain, float *ou
     return true;
 }
 
+/* Ittiam's decoder loses sync when a frame starts with the element, so it has to be at the end. */
+static bool parse_drc(const uint8_t *buf, size_t len, float *out_gain, float *out_ref)
+{
+    const size_t drc_bits = 7 + 3 * 8;
+    /* Audio bits can look like the element, which is the last match. */
+    for (size_t pos = len * 8; pos-- > drc_bits; )
+        if (ends_frame(buf, pos, len * 8) && parse_drc_at(buf, pos - drc_bits, out_gain, out_ref))
+            return true;
+    return false;
+}
+
 static bool parse_adts_drc(const uint8_t *buf, size_t len, float *out_gain, float *out_ref)
 {
     /* Verify ADTS sync */
     if (len < 12 || buf[0] != 0xff || (buf[1] & 0xf0) != 0xf0)
         return false;
-    return parse_drc(buf, 7 * 8, out_gain, out_ref);
+    return parse_drc(buf + 7, len - 7, out_gain, out_ref);
 }
 
 static void test_drc_off_baseline_hash(void)
@@ -353,7 +381,7 @@ static float last_layout_gain(enum faac_channel_layout layout, uint32_t channels
             st = faac_encoder_encode(enc, pcm, 1024 * channels, outbuf, sizeof(outbuf), &bytes);
             assert(st == FAAC_OK);
             float g;
-            if (bytes > 7 && (raw ? parse_drc(outbuf, 0, &g, NULL) : parse_adts_drc(outbuf, bytes, &g, NULL)))
+            if (bytes > 7 && (raw ? parse_drc(outbuf, bytes, &g, NULL) : parse_adts_drc(outbuf, bytes, &g, NULL)))
                 last = g;
         }
     }
@@ -647,21 +675,11 @@ static void test_drc_pce_before_fil(void)
     memcpy(outbuf, first, first_len);
     bytes = first_len;
 
-    /* The PCE opens the raw_data_block, stays byte aligned (9 bytes), and the
-     * DRC fill element follows it. A 31-bit DRC element first would corrupt
-     * the PCE memcpy. */
+    /* The PCE opens the raw_data_block, where its memcpy is byte aligned. */
     size_t pos = 7 * 8;
+    float ref = 0.0f;
     assert(read_bits(outbuf, &pos, 3) == 5 /* ID_PCE */);
-    pos = 7 * 8 + 9 * 8;
-    assert(read_bits(outbuf, &pos, 3) == 6 /* ID_FIL */);
-    uint32_t cnt = read_bits(outbuf, &pos, 4);
-    assert(cnt == 3);
-    assert(read_bits(outbuf, &pos, 4) == 0x0b);
-    assert(read_bits(outbuf, &pos, 1) == 0); /* pce tag */
-    assert(read_bits(outbuf, &pos, 1) == 0); /* excluded */
-    assert(read_bits(outbuf, &pos, 1) == 0); /* bands */
-    assert(read_bits(outbuf, &pos, 1) == 1); /* prog ref present */
-    assert(read_bits(outbuf, &pos, 7) == 92); /* -23 dBFS */
+    assert(parse_adts_drc(outbuf, bytes, NULL, &ref) && ref == -23.0f);
 }
 
 static void test_drc_zero_reference(void)

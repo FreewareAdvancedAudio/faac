@@ -309,8 +309,7 @@ static int BuildFrame(struct faacEncStruct *hEncoder, CoderInfo *coder, AACEleme
     }
 #if MAX_CHANNELS >= 4
     /* The PCE must open the raw_data_block while the bitstream is still byte
-     * aligned. The DRC fill element is 31 bits, so writing it first would
-     * misalign the memcpy below and corrupt the PCE on 8-channel streams. */
+     * aligned, or the memcpy below corrupts it. */
     if (hEncoder->config.outputFormat == 1 && hEncoder->pceBodyBits
         && ((hEncoder->frameNum - LOOKAHEAD_DEPTH - 1) & (PCE_REPEAT_FRAMES - 1)) == 0) {
         /* Shorter images are zero padded, and the frame still has to hold the
@@ -324,13 +323,6 @@ static int BuildFrame(struct faacEncStruct *hEncoder, CoderInfo *coder, AACEleme
         bits += pceBits;
     }
 #endif
-#if FAAC_ENCODER_DRC
-    /* DRC fill element is emitted once per frame before the channel elements. */
-    if (hEncoder->drcInfo.enabled) {
-        int drcBits = DrcGetBits(&hEncoder->drcInfo, bs);
-        bits += drcBits;
-    }
-#endif
     /* SBR follows each SCE/CPE in a fill element; rate control charges only
      * the core, so its total is kept aside. */
     int sbrBits = 0;
@@ -339,6 +331,11 @@ static int BuildFrame(struct faacEncStruct *hEncoder, CoderInfo *coder, AACEleme
         sbrBits += SbrContextGetBits(hEncoder->sbrContext, bs,
                                      &elems[i], (int)hEncoder->config.aacObjectType);
     }
+#if FAAC_ENCODER_DRC
+    /* After the audio: Ittiam's decoder loses sync when a frame starts with it. */
+    if (hEncoder->drcInfo.enabled)
+        bits += DrcGetBits(&hEncoder->drcInfo, bs);
+#endif
     hEncoder->rc.sbrBits = sbrBits;
     bits += sbrBits;
     int f = (bits < (8 - LEN_SE_ID)) ? (8 - LEN_SE_ID - bits) : 0;
