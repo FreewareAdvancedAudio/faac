@@ -1,5 +1,11 @@
 Unreleased
 
+	[ norvad0000 ]
+	* Editing tags or importing chapters no longer overwrites the audio of an
+	  MP4 file whose mdat has size 0
+	* libfaad built for fewer channels keeps the layout of a frame while it is
+	  mixed down. A crafted file could make it read out of bounds
+
 	[ Nils Schimmelmann ]
 	* faac and libfaac encode 5.1.2, with two top front speakers, to MP4.
 	  libfaad decodes it, where it refused such files
