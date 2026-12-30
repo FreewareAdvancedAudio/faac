@@ -19,11 +19,8 @@
 
 #include "faac_internal.h"
 #include "drc_analyzer.h"
+#include "k_weighting.h"
 #include "util.h"
-
-#ifndef M_PI_DOUBLE
-# define M_PI_DOUBLE 3.14159265358979323846
-#endif
 
 /* Ballistics follow the common line-mode profiles: fast and slow attack, a
  * fast release after a large drop and a profile-specific slow release. The
@@ -75,11 +72,10 @@ static float ProfileCurveDb(const DrcProfile *pr, float x)
     return -0.5f * (pr->cut_knee - pr->cut_start) - pr->cut_slope * (x - pr->cut_knee);
 }
 
-typedef struct BiquadState {
-    float v1_1, v2_1; /* Pre-filter delay elements */
-    float v1_2, v2_2; /* RLB filter delay elements */
+typedef struct DrcChannel {
+    KWeightingState k;
     float weight;     /* BS.1770-4 channel weight (1.0 for main channels, 1.41 for surround, 0.0 for LFE) */
-} BiquadState;
+} DrcChannel;
 
 struct DrcAnalyzer {
     uint32_t num_channels;
@@ -87,15 +83,8 @@ struct DrcAnalyzer {
     int8_t ref_code;
     const DrcProfile *profile;
 
-    /* BS.1770-4 K-weighting pre-filter biquad coefficients */
-    float b0_1, b1_1, b2_1;
-    float a1_1, a2_1;
-
-    /* BS.1770-4 RLB high-pass filter biquad coefficients */
-    float b0_2, b1_2, b2_2;
-    float a1_2, a2_2;
-
-    BiquadState ch_state[MAX_CHANNELS];
+    KWeighting weighting;
+    DrcChannel ch_state[MAX_CHANNELS];
 
     /* Ballistics and 1-frame lookahead state */
     bool primed;
@@ -113,55 +102,6 @@ struct DrcAnalyzer {
     /* Delay line from analyzed frame to emitted gain: hist[0] is the newest. */
     int8_t hist[2];
 };
-
-/*
- * Compute ITU-R BS.1770-4 K-weighting pre-filter biquad coefficients
- * for arbitrary sample rates via bilinear transform.
- */
-static void ComputePreFilterCoeffs(double fs, float *b0, float *b1, float *b2, float *a1, float *a2)
-{
-    double f0 = 1681.974450955533;
-    double Q  = 0.7071752369554196;
-
-    double K = tan(M_PI_DOUBLE * f0 / fs);
-    /* pow(10, G/20) and its square root for the fixed shelf gain. Keeping
-     * them as literals avoids carrying the double-precision pow/sqrt path
-     * in every build; the values are the exact round-to-nearest results. */
-    double V0 = 1.5848647011308556;
-    double sv = 1.2589140960092773;
-
-    double d = 1.0 + (1.0 / Q) * K + K * K;
-    double b0_d = (V0 + sv * (1.0 / Q) * K + K * K) / d;
-    double b1_d = (2.0 * (K * K - V0)) / d;
-    double b2_d = (V0 - sv * (1.0 / Q) * K + K * K) / d;
-    double a1_d = (2.0 * (K * K - 1.0)) / d;
-    double a2_d = (1.0 - (1.0 / Q) * K + K * K) / d;
-
-    *b0 = (float)b0_d; *b1 = (float)b1_d; *b2 = (float)b2_d;
-    *a1 = (float)a1_d; *a2 = (float)a2_d;
-}
-
-/*
- * Compute ITU-R BS.1770-4 RLB high-pass filter biquad coefficients
- * for arbitrary sample rates via bilinear transform.
- */
-static void ComputeRLBCoeffs(double fs, float *b0, float *b1, float *b2, float *a1, float *a2)
-{
-    double f0 = 38.13547087602444;
-    double Q  = 0.5003270373238773;
-
-    double K = tan(M_PI_DOUBLE * f0 / fs);
-    double d = 1.0 + (1.0 / Q) * K + K * K;
-
-    double b0_d = 1.0 / d;
-    double b1_d = -2.0 / d;
-    double b2_d = 1.0 / d;
-    double a1_d = (2.0 * (K * K - 1.0)) / d;
-    double a2_d = (1.0 - (1.0 / Q) * K + K * K) / d;
-
-    *b0 = (float)b0_d; *b1 = (float)b1_d; *b2 = (float)b2_d;
-    *a1 = (float)a1_d; *a2 = (float)a2_d;
-}
 
 DrcAnalyzer *DrcAnalyzerInit(uint32_t sample_rate, uint32_t num_channels,
                              const bool *is_lfe_channel, float ref_level_lufs,
@@ -192,8 +132,7 @@ DrcAnalyzer *DrcAnalyzerInit(uint32_t sample_rate, uint32_t num_channels,
     da->alpha_release = 1.0f - expf(-frame_dur / da->profile->tau_release);
     da->alpha_fast_level = 1.0f - expf(-frame_dur / DRC_TAU_FAST_LEVEL);
 
-    ComputePreFilterCoeffs((double)sample_rate, &da->b0_1, &da->b1_1, &da->b2_1, &da->a1_1, &da->a2_1);
-    ComputeRLBCoeffs((double)sample_rate, &da->b0_2, &da->b1_2, &da->b2_2, &da->a1_2, &da->a2_2);
+    k_weighting_design((float)sample_rate, &da->weighting);
 
     /* Assign BS.1770-4 channel weights. Only the tops of 5.1.2 follow an LFE,
      * and they get no surround boost. */
@@ -221,11 +160,10 @@ static void AnalyzeFrame(DrcAnalyzer *da, float * const *input_pcm,
     const bool first = !da->primed;
 
     float max_peak_lin = 0.0f;
-    double frame_sum_sq = 0.0;
+    float frame_sum_sq = 0.0f;
     const float pcm_scale = 1.0f / 32768.0f;
 
-    const float b0_1 = da->b0_1, b1_1 = da->b1_1, b2_1 = da->b2_1, a1_1 = da->a1_1, a2_1 = da->a2_1;
-    const float b0_2 = da->b0_2, b1_2 = da->b1_2, b2_2 = da->b2_2, a1_2 = da->a1_2, a2_2 = da->a2_2;
+    const KWeighting weighting = da->weighting;
 
     /* Process channel-by-channel for cache locality and SIMD vectorization */
     for (uint32_t ch = 0; ch < da->num_channels; ch++) {
@@ -242,9 +180,8 @@ static void AnalyzeFrame(DrcAnalyzer *da, float * const *input_pcm,
             continue;
         }
 
-        float v1_1 = da->ch_state[ch].v1_1, v2_1 = da->ch_state[ch].v2_1;
-        float v1_2 = da->ch_state[ch].v1_2, v2_2 = da->ch_state[ch].v2_2;
-        double ch_sum_sq = 0.0;
+        KWeightingState state = da->ch_state[ch].k;
+        float ch_sum_sq = 0.0f;
 
         for (uint32_t i = 0; i < samples_per_ch; i++) {
             float scaled = pcm[i] * pcm_scale;
@@ -252,29 +189,18 @@ static void AnalyzeFrame(DrcAnalyzer *da, float * const *input_pcm,
             if (abs_x > max_peak_lin)
                 max_peak_lin = abs_x;
 
-            /* Stage 1: High-shelf pre-filter (Direct Form II Transposed) */
-            float y1 = b0_1 * scaled + v1_1;
-            v1_1 = b1_1 * scaled - a1_1 * y1 + v2_1;
-            v2_1 = b2_1 * scaled - a2_1 * y1;
-
-            /* Stage 2: RLB high-pass filter */
-            float y2 = b0_2 * y1 + v1_2;
-            v1_2 = b1_2 * y1 - a1_2 * y2 + v2_2;
-            v2_2 = b2_2 * y1 - a2_2 * y2;
-
-            ch_sum_sq += (double)y2 * (double)y2;
+            float y = k_weighting_filter(&weighting, &state, scaled);
+            ch_sum_sq += y * y;
         }
 
-        da->ch_state[ch].v1_1 = v1_1; da->ch_state[ch].v2_1 = v2_1;
-        da->ch_state[ch].v1_2 = v1_2; da->ch_state[ch].v2_2 = v2_2;
-
-        frame_sum_sq += (double)weight * ch_sum_sq;
+        da->ch_state[ch].k = state;
+        frame_sum_sq += weight * ch_sum_sq;
     }
 
     /* Track the per-frame level, not a long window: a short exponential level
      * reaches a loud onset in a few frames without chattering on isolated
      * samples. */
-    float frame_mean_sq = (float)(frame_sum_sq / (double)samples_per_ch);
+    float frame_mean_sq = frame_sum_sq / (float)samples_per_ch;
     float L_frame = (frame_mean_sq > 1e-12f) ? (-0.691f + 10.0f * log10f(frame_mean_sq)) : -100.0f;
     if (first) {
         da->fast_level_db = L_frame;
