@@ -21,6 +21,8 @@ Unreleased
 	  Stereo data. It played the changes of the frame before once more
 	* libfaad follows a change of the SBR limiter bands within an HE-AAC stream.
 	  It did so for xHE-AAC only
+	* libfaad starts a channel that a stream adds from silence. A stream that
+	  went from stereo to mono and back played the end of the old right channel
 
 	[ Nils Schimmelmann ]
 	* faac and libfaac encode 5.1.2, with two top front speakers, to MP4.
