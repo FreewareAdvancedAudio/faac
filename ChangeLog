@@ -5,6 +5,8 @@ Unreleased
 	  MP4 file whose mdat has size 0
 	* libfaad built for fewer channels keeps the layout of a frame while it is
 	  mixed down. A crafted file could make it read out of bounds
+	* libfaad ignores the channels that a DRC set of an xHE-AAC file does not
+	  cover. A crafted file could make it write out of bounds with DRC on
 
 	[ Bhavesh189 ]
 	* faac refuses several input files. Without -o it encoded only the first
