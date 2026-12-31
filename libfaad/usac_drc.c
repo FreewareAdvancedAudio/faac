@@ -334,6 +334,8 @@ static bool read_set(BitReader *b, Setup *s, int version)
     if (set.depends == NONE) set.dependent = usac_flag(b);
     if (version) set.needs_eq = usac_flag(b);
 
+    /* A downmix can have fewer channels than the stream. Another set may need this one all the same. */
+    memset(set.use_of, NONE, sizeof(set.use_of));
     uint32_t channels = set.broadcast ? 1 : downmix ? s->downmix_channels[downmix] : s->base_channels;
     if (!channels || !read_channels(b, &set, channels)) return false;
     for (int i = 0; i < set.n_uses && !(set.effect & EFFECT_DUCK); i++) {

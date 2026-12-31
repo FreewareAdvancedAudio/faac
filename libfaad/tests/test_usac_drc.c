@@ -622,6 +622,17 @@ static void test_config(void)
     written = all;
     FT_CHECK(!parse(&s, read_config));
 
+    /* a set for a downmix has no gains for the channels that it lacks */
+    begin();
+    put(0, 1); put(1, 7); put(0, 1); put(0, 3); put(1, 6);
+    put(2, 7); put(0, 1);
+    put(4, 7); put(1, 7); put(1, 8); put(0, 1);
+    put_set(0, 1, 4, 0x20, (const int[]){ -1 }, 1);
+    put(0, 1);
+    FT_REQUIRE(parse(&s, read_config));
+    use_set(&s, &s.set[0], &(Wish){ .cut = 1 }, 0);
+    FT_CHECK(s.n_sets == 1 && s.n_groups == 0);
+
     /* another channel count, and two sets of one id */
     put_full_config();
     put(0, 1);
