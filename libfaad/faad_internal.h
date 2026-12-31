@@ -696,7 +696,7 @@ struct faad_decoder {
     bool spectral_downmix_active;
     uint32_t spectral_downmix_channels;
     uint32_t spectral_downmix_layout;
-    uint32_t core_channels;
+    uint32_t core_channels; /* of the last frame played, a refused one does not count; PS plays one as two */
     uint32_t max_output_bytes;
 
     uint32_t frame_samples; /* 1024 or 2048 */

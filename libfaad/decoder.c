@@ -1585,7 +1585,7 @@ FAADAPI faad_status faad_decode_frame(faad_decoder *decoder,
     if (!in_bytes) return FAAD_ERR_NEED_MORE_DATA;
     const uint32_t prior_channels = decoder->num_channels;
     const uint32_t prior_errors = decoder->consecutive_errors;
-    const uint32_t prior_core = decoder->core_channels; /* PS plays one as two */
+    uint32_t channels = decoder->core_channels; /* what to conceal if the frame is bad */
 
     BitReader bs;
     bits_init(&bs, in_buf, in_bytes);
@@ -1625,13 +1625,12 @@ FAADAPI faad_status faad_decode_frame(faad_decoder *decoder,
         faad_layout_update(decoder);
         /* Without a configuration or PCE a frame starts from the channel count of
          * the frames before it, not from a stereo guess. */
-        decoder->core_channels = (!asc.num_channels && !asc.pce.channels && decoder->pcm_emitted)
-            ? decoder->core_channels : asc_channels(&asc);
+        if (asc.num_channels || asc.pce.channels || !decoder->pcm_emitted) channels = asc_channels(&asc);
         decoder->core_sample_rate = asc.sample_rate;
         bs.len = adts_frame_len;
     }
     *bytes_consumed = adts_frame_len;
-    decoder->num_channels = decoder->core_channels;
+    decoder->num_channels = channels;
 #ifndef FAAD_DISABLE_DRC
     decoder->drc.present = false;
 #endif
@@ -1911,10 +1910,11 @@ FAADAPI faad_status faad_decode_frame(faad_decoder *decoder,
     if (decode_success && ch_idx > 0) {
         decoder->consecutive_errors = 0;
         decoder->num_channels = ch_idx;
-        decoder->core_channels = ch_idx;
         /* An added channel starts from silence, not from the end of an earlier one. */
-        if (!folded && ch_idx > prior_core)
-            memset(decoder->overlap + prior_core, 0, sizeof(decoder->overlap[0]) * (ch_idx - prior_core));
+        uint32_t prior = decoder->core_channels;
+        if (!folded && ch_idx > prior)
+            memset(decoder->overlap + prior, 0, sizeof(decoder->overlap[0]) * (ch_idx - prior));
+        decoder->core_channels = ch_idx;
 #ifndef FAAD_DISABLE_SBR
         /* A concealed frame keeps the layout of the frame it repeats. */
         memcpy(decoder->elem_nch, elem_nch, sizeof(elem_nch));
@@ -1927,6 +1927,7 @@ FAADAPI faad_status faad_decode_frame(faad_decoder *decoder,
         g_faadStats.errorConcealmentFrames++;
 #endif
         decoder->consecutive_errors++;
+        decoder->core_channels = decoder->num_channels;
 #ifndef FAAD_DISABLE_SBR
         for (uint32_t c = 0; decoder->sbr && c < SBR_CHANNELS(decoder); c++) decoder->sbr[c].lost = true;
 #endif

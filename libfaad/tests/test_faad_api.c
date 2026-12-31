@@ -485,6 +485,24 @@ static void test_channel_count_grows(void)
         assert(written == 2048 * channels);
     }
     for (uint32_t i = 0; i < written; i++) assert(((uint8_t *)pcm)[i] == 0);
+
+#if MAX_CHANNELS < 3
+    /* A refused frame in between, here for its coupling channel, plays nothing,
+     * so the channels of its header do not count. */
+    dec->overlap[1][0] = dec->overlap[1][512] = 16384.0f;
+    len = make_silent_adts(packet, 1);
+    assert(faad_decode_frame(dec, packet, len, &used, pcm, info.max_output_bytes,
+        &written, &flags) == FAAD_OK);
+    len = make_silent_adts(packet, 2);
+    packet[7] = 0x40; /* CCE */
+    assert(faad_decode_frame(dec, packet, len, &used, pcm, info.max_output_bytes,
+        &written, &flags) == FAAD_ERR_UNSUPPORTED);
+    len = make_silent_adts(packet, 2);
+    assert(faad_decode_frame(dec, packet, len, &used, pcm, info.max_output_bytes,
+        &written, &flags) == FAAD_OK);
+    assert(written == 4096);
+    for (uint32_t i = 0; i < written; i++) assert(((uint8_t *)pcm)[i] == 0);
+#endif
     free(pcm);
     assert(faad_decoder_close(&dec) == FAAD_OK);
 }
