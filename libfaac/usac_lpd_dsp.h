@@ -117,8 +117,10 @@ void SpeechFilterFromCosines(const float *cosine, float *a);
  * whole blocks, 0 beyond count. */
 void SpeechLagScores(const float *want, const float *past, int count, float *restrict score);
 
-/* A symmetric polynomial of degree 2 terms at the angles with these cosines. */
-void SpeechLineSpectrum(const double *half, int terms, const float *cosine, int count, float *restrict value);
+/* A symmetric polynomial of degree ORDER from its first half, at LINE_POINTS even
+ * steps of frequency from 0 to half the rate; value[] takes both ends. */
+enum { LINE_POINTS = 256 };
+void SpeechLineSpectrum(const float *turn, const float *half, float *restrict value);
 
 /* The nearest of the lattice points that are all even or all odd. */
 void SpeechNearestPoint(const float *x, int *y);

@@ -34,7 +34,7 @@ _Static_assert(SLOPE == USAC_SPEECH_SLOPE / 2, "a slope reaches both ways");
 _Static_assert(USAC_SPEECH_PAST % BLOCK == 0, "filters write whole blocks");
 /* A speech frame starts and ends halfway between two transform frames. */
 enum { BEFORE = FRAME_LEN / 2 };
-enum { WINDOW = USAC_SPEECH_WINDOW, GRID = USAC_SPEECH_GRID };
+enum { WINDOW = USAC_SPEECH_WINDOW };
 
 /* Most of this runs for a few streams only and is kept small. What takes the
  * time is in a few loops, in usac_lpd_dsp.c. */
@@ -180,12 +180,12 @@ static void weighted(const float *a, float gamma, float *aw)
 
 /* ---- line spectral frequencies ---- */
 
-static double line_spectrum(const double *half, double x)
+static float line_spectrum(const float *half, float x)
 {
     /* Chebyshev recurrence for a symmetric polynomial of degree 16 at cos x */
-    double b1 = 0.0, b2 = 0.0;
+    float b1 = 0.0f, b2 = 0.0f;
     for (int i = 0; i < ORDER / 2; i++) {
-        double b = 2.0 * x * b1 - b2 + 2.0 * half[i];
+        float b = 2.0f * x * b1 - b2 + 2.0f * half[i];
         b2 = b1;
         b1 = b;
     }
@@ -207,9 +207,10 @@ void UsacSpeechInit(UsacSpeech *sp)
 /* Frequencies of the best predictor for the samples around x once pre-emphasized. */
 static void analyze(const UsacSpeech *sp, const float *x, float *set)
 {
-    struct { float w[WINDOW + BLOCK], match[ORDER + 1], values[2][GRID]; } *s = (void *)sp->work;
+    struct { float w[WINDOW + BLOCK], match[ORDER + 1], values[2][LINE_POINTS + 1]; } *s = (void *)sp->work;
+    const float *turn = SPEECH_TABLES(sp)->turn;
     float *w = s->w, *match = s->match;
-    double r[ORDER + 1], a[ORDER + 2] = {1.0}, half[2][ORDER / 2 + 1];
+    float r[ORDER + 1], a[ORDER + 2] = {1.0f}, half[2][ORDER / 2 + 1];
     _Static_assert(sizeof(*s) <= SHARED_WORK_LEN * sizeof(float), "analysis must fit the shared buffer");
 
     memset(w + WINDOW, 0, BLOCK * sizeof(*w));
@@ -217,11 +218,11 @@ static void analyze(const UsacSpeech *sp, const float *x, float *set)
     SpeechSlide(w, w, WINDOW, match);
     match[ORDER] = SpeechDot(w, w + ORDER, WINDOW - ORDER);
     for (int i = 0; i <= ORDER; i++)
-        r[i] = (double)(match[i] * sp->smooth[i]);
-    r[0] = r[0] * 1.0001 + 100.0;
-    double err = r[0];
+        r[i] = match[i] * sp->smooth[i];
+    r[0] = r[0] * 1.0001f + 100.0f;
+    float err = r[0];
     for (int i = 1; i <= ORDER; i++) {
-        double k = r[i], old[ORDER + 1];
+        float k = r[i], old[ORDER + 1];
         for (int j = 1; j < i; j++)
             k += a[j] * r[i - j];
         k = -k / err;
@@ -229,33 +230,34 @@ static void analyze(const UsacSpeech *sp, const float *x, float *set)
         for (int j = 1; j < i; j++)
             a[j] += k * old[i - j];
         a[i] = k;
-        err *= 1.0 - k * k;
+        err *= 1.0f - k * k;
     }
     /* sum and difference polynomials without their roots at -1 and 1 */
-    half[0][0] = half[1][0] = 1.0;
+    half[0][0] = half[1][0] = 1.0f;
     for (int i = 1; i <= ORDER / 2; i++) {
         half[0][i] = a[i] + a[ORDER + 1 - i] - half[0][i - 1];
         half[1][i] = a[i] - a[ORDER + 1 - i] + half[1][i - 1];
     }
     for (int h = 0; h < 2; h++)
-        SpeechLineSpectrum(half[h], ORDER / 2, SPEECH_TABLES(sp)->grid, GRID, s->values[h]);
+        SpeechLineSpectrum(turn, half[h], s->values[h]);
     /* Their roots alternate. */
     int found = 0;
-    double from = 1.0, value = line_spectrum(half[0], 1.0);
-    for (int i = 0; i < GRID && found < ORDER; ) {
-        double to = SPEECH_TABLES(sp)->grid[i], next = s->values[found & 1][i];
-        if ((next < 0.0) == (value < 0.0)) {
+    float from = 1.0f, value = s->values[0][0];
+    for (int i = 1; i <= LINE_POINTS && found < ORDER; ) {
+        int at = 2 * TURN / LINE_POINTS * i;
+        float to = at <= TURN ? turn[at] : -turn[2 * TURN - at], next = s->values[found & 1][i];
+        if ((next < 0.0f) == (value < 0.0f)) {
             from = to;
             value = next;
             i++;
             continue;
         }
         /* false position, twice */
-        double hi = to, root = from;
+        float hi = to, root = from;
         for (int j = 0; j < 2; j++) {
             root = from + (hi - from) * value / (value - next);
-            double v = line_spectrum(half[found & 1], root);
-            if ((v < 0.0) == (value < 0.0)) {
+            float v = line_spectrum(half[found & 1], root);
+            if ((v < 0.0f) == (value < 0.0f)) {
                 from = root;
                 value = v;
             } else {
@@ -263,7 +265,7 @@ static void analyze(const UsacSpeech *sp, const float *x, float *set)
                 next = v;
             }
         }
-        set[found++] = acosf((float)root) * (HALF_RATE / (float)M_PI);
+        set[found++] = acosf(root) * (HALF_RATE / (float)M_PI);
         from = root;
         value = line_spectrum(half[found & 1], from);
     }

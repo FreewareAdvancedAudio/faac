@@ -449,15 +449,18 @@ void SpeechUnshape(float *restrict line, const float *g0, const float *g1, float
 void SpeechFilterFromCosines(const float *cosine, float *a)
 {
     /* two polynomials side by side; zeros in front spare the bounds checks */
-    double poly[ORDER + 4][2] = {{0}}, (*p)[2] = poly + 2;
+    float poly[ORDER + 4][2] = {{0}}, (*p)[2] = poly + 2;
 
-    p[0][0] = p[0][1] = 1.0;
-    for (int i = 0; i < ORDER / 2; i++)
+    p[0][0] = p[0][1] = 1.0f;
+    /* low and high frequencies in turn keep the coefficients small, and so exact */
+    for (int i = 0; i < ORDER / 2; i++) {
+        const float *c = cosine + (i & 1 ? ORDER - 1 - i : i);
         for (int j = 2 * i + 2; j > 0; j--)
             for (int h = 0; h < 2; h++)
-                p[j][h] += p[j - 2][h] - 2.0 * cosine[2 * i + h] * p[j - 1][h];
+                p[j][h] += p[j - 2][h] - 2.0f * c[h] * p[j - 1][h];
+    }
     for (int j = 0; j <= ORDER; j++)
-        a[j] = (float)(0.5 * (p[j][0] + p[j - 1][0] + p[j][1] - p[j - 1][1]));
+        a[j] = 0.5f * (p[j][0] + p[j - 1][0] + p[j][1] - p[j - 1][1]);
 }
 
 void SpeechLagScores(const float *want, const float *past, int count, float *restrict score)
@@ -480,20 +483,21 @@ void SpeechLagScores(const float *want, const float *past, int count, float *res
         score[k] = 0.0f;
 }
 
-void SpeechLineSpectrum(const double *half, int terms, const float *cosine, int count, float *restrict value)
+void SpeechLineSpectrum(const float *turn, const float *half, float *restrict value)
 {
-    /* a chain of steps, so some at once */
-    enum { AT_ONCE = 4 };
-    for (int k = 0; k < count; k += AT_ONCE) {
-        float b1[AT_ONCE] = {0}, b2[AT_ONCE] = {0};
-        for (int i = 0; i < terms; i++)
-            for (int j = 0; j < AT_ONCE; j++) {
-                float b = 2.0f * cosine[k + j] * b1[j] - b2[j] + 2.0f * (float)half[i];
-                b2[j] = b1[j];
-                b1[j] = b;
-            }
-        for (int j = 0; j < AT_ONCE; j++)
-            value[k + j] = cosine[k + j] * b1[j] - b2[j] + (float)half[terms];
+    /* The sum of cosines as powers of y, twice the cosine of twice the frequency:
+     * the even part, and the odd one over x. A point and its mirror share both. */
+    float e4 = half[0], e3 = half[2], e2 = half[4] - 4.0f * half[0], e1 = half[6] - 3.0f * half[2];
+    float e0 = half[8] - 2.0f * half[4] + 2.0f * half[0];
+    float o3 = 2.0f * half[1], o2 = 2.0f * (half[3] - half[1]), o1 = 2.0f * (half[5] - half[3]) - 4.0f * half[1];
+    float o0 = 2.0f * (half[7] - half[5] - half[3] + half[1]);
+    _Static_assert(ORDER == 16, "the powers are those of this order");
+
+    for (int k = 0; k <= LINE_POINTS / 2; k++) {
+        float x = turn[2 * TURN / LINE_POINTS * k], y = 4.0f * x * x - 2.0f;
+        float even = (((e4 * y + e3) * y + e2) * y + e1) * y + e0, odd = (((o3 * y + o2) * y + o1) * y + o0) * x;
+        value[k] = even + odd;
+        value[LINE_POINTS - k] = even - odd;
     }
 }
 

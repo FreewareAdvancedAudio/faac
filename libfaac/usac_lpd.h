@@ -47,8 +47,8 @@ enum { USAC_SPEECH_MIN_RATE = 12800, USAC_SPEECH_PULSE_RATE = 16000, USAC_SPEECH
  * write whole blocks. */
 enum { USAC_SPEECH_PAST = 411 + 17 + 4, USAC_SPEECH_OUT = USAC_SPEECH_SLOPE / 2 + 17 };
 
-/* Analysis window of the filters, and points the search for frequencies looks at. */
-enum { USAC_SPEECH_WINDOW = 640, USAC_SPEECH_GRID = 256 };
+/* Analysis window of the filters. */
+enum { USAC_SPEECH_WINDOW = 640 };
 
 enum { USAC_SPEECH_TURN = 1024 };
 _Static_assert((int)TURN == (int)USAC_SPEECH_TURN, "the speech turn is the cosine table's");
@@ -57,7 +57,7 @@ _Static_assert((int)TURN == (int)USAC_SPEECH_TURN, "the speech turn is the cosin
 enum { SUBFRAMES = 4, QUARTERS = 4, QUARTER = SUB * SUBFRAMES };
 
 typedef struct {
-    float window[USAC_SPEECH_WINDOW / 2], grid[USAC_SPEECH_GRID];
+    float window[USAC_SPEECH_WINDOW / 2];
     float turn[USAC_SPEECH_TURN + 1];   /* a quarter turn of a cosine */
 } UsacSpeechTables;
 
