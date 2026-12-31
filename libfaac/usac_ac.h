@@ -26,9 +26,16 @@
 /* Codes one window: the first lg (a multiple of 4) of N lines. */
 void UsacCodeSpectrum(BitStream *bs, UsacAcRow *row, const int *x, int lg, int N, bool reset);
 
+/* Symbols wait in a queue; a flushed one takes the zero tail of a window. */
+enum {
+    USAC_AC_FLUSH = 512,
+    USAC_AC_QUEUE = USAC_AC_FLUSH + 64  /* |x| < 2^31 takes 29 escapes and refinements */
+};
+
 /* The two parts of that. The first returns how many lines the second has to go
- * through, which takes a bit for each that is not 0. */
-int UsacCodeMagnitudes(BitStream *bs, UsacAcRow *row, const int *x, int lg, int N, bool reset);
+ * through, which takes a bit for each that is not 0. queue: USAC_AC_QUEUE symbols
+ * of scratch. */
+int UsacCodeMagnitudes(BitStream *bs, UsacAcRow *row, const int *x, int lg, int N, bool reset, uint16_t *queue);
 void UsacCodeSigns(BitStream *bs, const int *x, int lg);
 
 #endif /* USAC_AC_H */

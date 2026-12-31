@@ -187,6 +187,17 @@ int faacEncGetDecoderSpecificInfo(faacEncHandle hpEncoder, unsigned char *buf)
     return (int)((bs.currentBit + 7) / 8);
 }
 
+/* The speech mode reads across frames of input, so they stay side by side. */
+static bool fifo_slides(const faacEncStruct *hEncoder)
+{
+#if FAAC_ENCODER_USAC
+    return hEncoder->usac && hEncoder->usac->speech;
+#else
+    (void)hEncoder;
+    return false;
+#endif
+}
+
 
 /* Called once on a fresh handle with parameters validated by the facade.
  * Resolve the profile and initialize only its final configuration. Returns 1
@@ -262,12 +273,13 @@ int faacEncApplyConfig(faacEncStruct* hEncoder)
     if (!FilterBankInit(hEncoder))
         return -1;
     for (unsigned int channel = 0; channel < CoreChannels(config->aacObjectType, hEncoder->numChannels); channel++)
-        for (int buf = 0; buf < 4; buf++) {
-            float *samples = (float *)AllocMemory(FRAME_LEN * sizeof(float));
+        for (int buf = 0, frames = fifo_slides(hEncoder) ? 4 : 1; buf < 4; buf += frames) {
+            float *samples = (float *)AllocMemory(frames * FRAME_LEN * sizeof(float));
             if (!samples)
                 return -1;
-            memset(samples, 0, FRAME_LEN * sizeof(float));
-            hEncoder->audioFIFO[channel][buf] = samples;
+            memset(samples, 0, frames * FRAME_LEN * sizeof(float));
+            for (int i = 0; i < frames; i++)
+                hEncoder->audioFIFO[channel][buf + i] = samples + i * FRAME_LEN;
         }
 
     /* MaxBitrate() is already per channel, and its frame is FRAME_LEN samples
@@ -645,7 +657,7 @@ int faacEncClose(faacEncHandle hpEncoder)
     for (channel = 0; channel < hEncoder->numChannels; channel++)
 	{
         int buf;
-        for (buf = 0; buf < 4; buf++) {
+        for (buf = 0; buf < (fifo_slides(hEncoder) ? 1 : 4); buf++) {
             if (hEncoder->audioFIFO[channel][buf])
                 FreeMemory(hEncoder->audioFIFO[channel][buf]);
         }
@@ -838,11 +850,17 @@ static int encodeFrame(faacEncStruct *hEncoder, int flushing, unsigned char *out
         /* Update current sample buffers */
         for (channel = 0; channel < numChannels; channel++)
         {
-            float *tmp = hEncoder->audioFIFO[channel][FIFO_PAST];
-            hEncoder->audioFIFO[channel][FIFO_PAST]   = hEncoder->audioFIFO[channel][FIFO_CURR];
-            hEncoder->audioFIFO[channel][FIFO_CURR]   = hEncoder->audioFIFO[channel][FIFO_AHEAD1];
-            hEncoder->audioFIFO[channel][FIFO_AHEAD1]  = hEncoder->audioFIFO[channel][FIFO_AHEAD2];
-            hEncoder->audioFIFO[channel][FIFO_AHEAD2] = tmp;
+            float **fifo = hEncoder->audioFIFO[channel];
+            if (fifo_slides(hEncoder)) {
+                for (int i = FIFO_PAST; i < FIFO_AHEAD2; i++)
+                    memcpy(fifo[i], fifo[i + 1], FRAME_LEN * sizeof(float));
+            } else {
+                float *tmp = fifo[FIFO_PAST];
+                fifo[FIFO_PAST] = fifo[FIFO_CURR];
+                fifo[FIFO_CURR] = fifo[FIFO_AHEAD1];
+                fifo[FIFO_AHEAD1] = fifo[FIFO_AHEAD2];
+                fifo[FIFO_AHEAD2] = tmp;
+            }
 
             if (IsSBR(hEncoder->config.aacObjectType) && heHalfRate[channel])
             {

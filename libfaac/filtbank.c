@@ -51,7 +51,14 @@ int FilterBankInit(faacEncStruct* hEncoder)
         hEncoder->coderInfo[channel].s = (uint32_t *)(block + history + FRAME_LEN);
     }
 
-    hEncoder->gpsyInfo.sharedWorkBuffLong = (float*)AllocMemory(SHARED_WORK_LEN * sizeof(float));
+    /* The speech gate (UsacInit, run before) enlarges the shared buffer: the
+     * speech chain's buffers live in it, in floats. */
+    size_t shared = SHARED_WORK_LEN;
+#if FAAC_ENCODER_USAC
+    if (hEncoder->usac && hEncoder->usac->speech)
+        shared = hEncoder->usac->speech->mixed ? SPEECH_MIXED_SHARED_LEN : SPEECH_SHARED_LEN;
+#endif
+    hEncoder->gpsyInfo.sharedWorkBuffLong = (float*)AllocMemory(shared * sizeof(float));
     return hEncoder->gpsyInfo.sharedWorkBuffLong != NULL;
 }
 
@@ -240,7 +247,7 @@ static void WindowAndMdct(faacEncStruct* hEncoder, CoderInfo *coderInfo, int blo
 
 #if FAAC_ENCODER_USAC
 /* A rising slope around the middle of a frame's half; what falls is its mirror. */
-static float SpeechSlope(int i, int len)
+static float frame_slope(int i, int len)
 {
     int at = i - (BLOCK_LEN_LONG - len) / 2;
     return at < 0 ? 0.0f : at >= len ? 1.0f : sinf((float)M_PI / (float)(2 * len) * ((float)at + 0.5f));
@@ -254,8 +261,8 @@ static void SpeechNeighbor(faacEncStruct *hEncoder, int ch, int left, int right,
     memcpy(out, hEncoder->audioFIFO[ch][FIFO_PAST], BLOCK_LEN_LONG * sizeof(float));
     memcpy(out + BLOCK_LEN_LONG, hEncoder->audioFIFO[ch][FIFO_CURR], BLOCK_LEN_LONG * sizeof(float));
     for (int i = 0; i < BLOCK_LEN_LONG; i++) {
-        out[i] *= left ? SpeechSlope(i, left) : window_long[lshape][i];
-        out[2 * BLOCK_LEN_LONG - 1 - i] *= right ? SpeechSlope(i, right) : window_long[rshape][i];
+        out[i] *= left ? frame_slope(i, left) : window_long[lshape][i];
+        out[2 * BLOCK_LEN_LONG - 1 - i] *= right ? frame_slope(i, right) : window_long[rshape][i];
     }
     MDCT(out, 2 * BLOCK_LEN_LONG, hEncoder->gpsyInfo.sharedWorkBuffLong);
 }

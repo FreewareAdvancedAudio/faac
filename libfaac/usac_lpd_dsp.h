@@ -29,10 +29,16 @@ enum { ORDER = 16, SUB = 64, BLOCK = 16 };
 void SpeechAllPole(const float *a, float *y, int len, int filters);
 
 /* out[j] = sum of f[i] x[i + j] over count terms, for one block. */
-void SpeechSlide(const float *f, const float *x, int count, float *out);
+void SpeechSlide(const float *f, const float *x, int count, float *restrict out);
+
+/* h applied to v, in place if need be; h has 3 zeros in front. */
+void SpeechRespond(const float *v, const float *h, float *y);
+
+/* What x gains from a unit pulse at each place; x has SUB zeros behind. */
+void SpeechCorrelate(const float *x, const float *h, float *restrict d);
 
 /* A applied to x, which reaches back 16 more samples. Writes whole blocks. */
-void SpeechAllZero(const float *a, const float *x, float *y, int len);
+void SpeechAllZero(const float *a, const float *x, float *restrict y, int len);
 
 float SpeechDot(const float *a, const float *b, int len);
 
@@ -44,36 +50,46 @@ enum { PULSE_MODES = 6, MAX_PULSES = 16 };
 extern const uint8_t usac_track_pulses[PULSE_MODES][4];
 
 /* Two rounds of placing one pulse at a time where the match with the target
- * gets best. h: impulse response with sharpening, d: correlation with the target. */
-int SpeechSearchPulses(int mode, const float *h, const float *d, int *pos, int *sign, float *work);
+ * gets best. h: impulse response with sharpening, d: correlation with the target.
+ * work: the pair matrix. */
+typedef struct {
+    float rows[2][SUB], turned[SUB], c[SUB];
+    /* by track, then place: energy, sign and match of a pulse there */
+    float own[4][SUB / 4], way[4][SUB / 4], gain[4][SUB / 4];
+    int track[MAX_PULSES];
+} SpeechPulseSearch;
+int SpeechSearchPulses(int mode, const float *h, const float *d, int *pos, int *sign, float *restrict work,
+                       SpeechPulseSearch *restrict s);
 
 /* h applied to v, which has few values other than 0. */
-void SpeechRespondSparse(const float *v, const float *h, float *y);
+void SpeechRespondSparse(const float *v, const float *h, float *restrict y, float *restrict work);
 
 /* Weighted distances of the first-stage filters. */
 void SpeechFilterDistances(const float *want, const float *weight, float *dist);
 
 /* What each entry of the gain codebook takes off the error: x target, y pitch
  * and c code vector after the filter. */
-void SpeechGainDrops(float unit, float xy, float yy, float xc, float cc, float ycross, float *drop);
+void SpeechGainDrops(float unit, float xy, float yy, float xc, float cc, float ycross, float *restrict drop);
 
 #define EMPHASIS 0.68f
 
 /* x[-1] is the sample before. */
-void SpeechPreEmphasis(const float *x, int len, float *y);
+void SpeechPreEmphasis(const float *x, int len, float *restrict y);
 
 /* The same under a symmetric window. */
-void SpeechWindow(const float *x, const float *half, int len, float *y);
+void SpeechWindow(const float *x, const float *half, int len, float *restrict y);
 
 /* Cosine of the multiples of pi / 2048 up to a right angle. */
-enum { TURN = USAC_SPEECH_TURN };
+enum { TURN = 1024 };
 
-/* A cosine transform of type 4 in place; len is 128, 256 or 512. */
-void SpeechTransform(const float *turn, float *x, int len);
+/* A cosine transform of type 4 in place; len is 128, 256 or 512. work: 7 *
+ * STRETCH floats for the two halves and the FFT's three buffers. */
+void SpeechTransform(const float *turn, float *restrict x, int len, float *restrict work);
 
-/* Power in bands of two overlapping stretches of 256 samples, 128 apart. */
+/* Power in bands of two overlapping stretches of 256 samples, 128 apart. work:
+ * 7 * STRETCH floats, as for SpeechTransform. */
 enum { BANDS = 24, STRETCH = 256 };
-void SpeechLoudness(const float *turn, const float *x, float level[2][BANDS]);
+void SpeechLoudness(const float *turn, const float *x, float level[2][BANDS], float *restrict work);
 
 /* Adds to sum how unlike two such spectra are, in octaves of power in each band. */
 float SpeechUnlike(const float *x, const float *y, int count, float sum);
@@ -90,19 +106,19 @@ enum { SHAPES = 64 };
 void SpeechFilterGains(const float *turn, const float *a, float *gain);
 
 /* Applies the weighting filter to lines, or takes it off again and scales them;
- * its gains go from g0 to g1 over the block. */
-void SpeechShape(float *line, const float *g0, const float *g1, int len);
-void SpeechUnshape(float *line, const float *g0, const float *g1, float gain, int len);
+ * its gains go from g0 to g1 over the block. work: 1 + 2 * STRETCH floats. */
+void SpeechShape(float *restrict line, const float *g0, const float *g1, int len, float *restrict work);
+void SpeechUnshape(float *restrict line, const float *g0, const float *g1, float gain, int len);
 
 /* A filter from the cosines of its line spectral frequencies. */
 void SpeechFilterFromCosines(const float *cosine, float *a);
 
 /* How well want matches what is lag, lag + 1, ... samples before e + lag; writes
  * whole blocks, 0 beyond count. */
-void SpeechLagScores(const float *want, const float *past, int count, float *score);
+void SpeechLagScores(const float *want, const float *past, int count, float *restrict score);
 
 /* A symmetric polynomial of degree 2 terms at the angles with these cosines. */
-void SpeechLineSpectrum(const double *half, int terms, const float *cosine, int count, float *value);
+void SpeechLineSpectrum(const double *half, int terms, const float *cosine, int count, float *restrict value);
 
 /* The nearest of the lattice points that are all even or all odd. */
 void SpeechNearestPoint(const float *x, int *y);
@@ -115,6 +131,6 @@ enum { SLOPE = 128 };
 static inline float SpeechSlope(const float *turn, int t) { return turn[TURN / 2 - 2 - 4 * t]; }
 
 /* What a block after x[0] without any error adds at -1 - t. */
-void SpeechPerfectRise(const float *turn, const float *x, float *rise);
+void SpeechPerfectRise(const float *turn, const float *x, float *restrict rise);
 
 #endif /* USAC_LPD_DSP_H */

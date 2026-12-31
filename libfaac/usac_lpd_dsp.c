@@ -54,37 +54,52 @@ void SpeechAllPole(const float *filter, float *memory, int len, int filters)
         }
 }
 
-void SpeechSlide(const float *f, const float *x, int count, float *out)
+/* Four outputs at a time stay in registers. */
+static void slide_four(const float *f, const float *p, int count, float *restrict out)
 {
-    /* Four outputs at a time stay in registers. */
-    for (int j = 0; j < BLOCK; j += 4) {
-        const float *p = x + j;
-        float s0 = 0.0f, s1 = 0.0f, s2 = 0.0f, s3 = 0.0f, x0 = p[0], x1 = p[1], x2 = p[2], x3;
-        int i = 0;
+    float s0 = 0.0f, s1 = 0.0f, s2 = 0.0f, s3 = 0.0f, x0 = p[0], x1 = p[1], x2 = p[2], x3;
+    int i = 0;
 
-        for (; i + 4 <= count; i += 4) {
-            float t = f[i];
-            x3 = p[i + 3];
-            s0 += t * x0; s1 += t * x1; s2 += t * x2; s3 += t * x3;
-            t = f[i + 1];
-            x0 = p[i + 4];
-            s0 += t * x1; s1 += t * x2; s2 += t * x3; s3 += t * x0;
-            t = f[i + 2];
-            x1 = p[i + 5];
-            s0 += t * x2; s1 += t * x3; s2 += t * x0; s3 += t * x1;
-            t = f[i + 3];
-            x2 = p[i + 6];
-            s0 += t * x3; s1 += t * x0; s2 += t * x1; s3 += t * x2;
-        }
-        for (; i < count; i++) {
-            float t = f[i];
-            s0 += t * p[i]; s1 += t * p[i + 1]; s2 += t * p[i + 2]; s3 += t * p[i + 3];
-        }
-        out[j] = s0; out[j + 1] = s1; out[j + 2] = s2; out[j + 3] = s3;
+    for (; i + 4 <= count; i += 4) {
+        float f0 = f[i], f1 = f[i + 1], f2 = f[i + 2], f3 = f[i + 3];
+        x3 = p[i + 3];
+        s0 += f0 * x0; s1 += f0 * x1; s2 += f0 * x2; s3 += f0 * x3;
+        x0 = p[i + 4];
+        s0 += f1 * x1; s1 += f1 * x2; s2 += f1 * x3; s3 += f1 * x0;
+        x1 = p[i + 5];
+        s0 += f2 * x2; s1 += f2 * x3; s2 += f2 * x0; s3 += f2 * x1;
+        x2 = p[i + 6];
+        s0 += f3 * x3; s1 += f3 * x0; s2 += f3 * x1; s3 += f3 * x2;
     }
+    for (; i < count; i++) {
+        float t = f[i];
+        s0 += t * p[i]; s1 += t * p[i + 1]; s2 += t * p[i + 2]; s3 += t * p[i + 3];
+    }
+    out[0] = s0; out[1] = s1; out[2] = s2; out[3] = s3;
 }
 
-void SpeechAllZero(const float *a, const float *x, float *y, int len)
+void SpeechSlide(const float *f, const float *x, int count, float *restrict out)
+{
+    for (int j = 0; j < BLOCK; j += 4)
+        slide_four(f, x + j, count, out + j);
+}
+
+void SpeechRespond(const float *v, const float *h, float *y)
+{
+    float back[SUB];
+    for (int i = 0; i < SUB; i++)
+        back[i] = v[SUB - 1 - i];
+    for (int n = 0; n < SUB; n += 4)
+        slide_four(back + SUB - 4 - n, h - 3, n + 4, y + n);
+}
+
+void SpeechCorrelate(const float *x, const float *h, float *restrict d)
+{
+    for (int n = 0; n < SUB; n += 4)
+        slide_four(h, x + n, SUB - n, d + n);
+}
+
+void SpeechAllZero(const float *a, const float *x, float *restrict y, int len)
 {
     float back[ORDER + 1];
     for (int i = 0; i <= ORDER; i++)
@@ -128,71 +143,72 @@ static void all_pairs(const float *phi, int n, float *row)
     memcpy(row + n, phi + pair_row(n) + n, (size_t)(SUB - n) * sizeof(*row));
 }
 
-int SpeechSearchPulses(int mode, const float *h, const float *d, int *pos, int *sign, float *work)
+int SpeechSearchPulses(int mode, const float *h, const float *d, int *pos, int *sign, float *restrict work,
+                       SpeechPulseSearch *restrict s)
 {
     enum { PLACES = SUB / 4 };
-    _Static_assert(PAIRS <= SHARED_WORK_LEN, "all pairs must fit the shared buffer");
-    float *phi = work, rows[2][SUB] = {{0}}, turned[SUB], energy = 1e-9f, match = 0.0f;
-    /* by track, then place: energy, sign and match of a pulse there */
-    float c[SUB] = {0}, own[4][PLACES], way[4][PLACES], gain[4][PLACES];
-    int track[MAX_PULSES], total = 0;
+    _Static_assert((int)PAIRS <= (int)SHARED_WORK_LEN, "all pairs must fit the shared buffer");
+    float *phi = work, energy = 1e-9f, match = 0.0f;
+    int total = 0;
 
+    memset(s->rows, 0, sizeof(s->rows));
+    memset(s->c, 0, sizeof(s->c));
     phi[pair_row(SUB) + SUB] = 0.0f;
     for (int n = 0; n < SUB; n++)
-        turned[n] = h[SUB - 1 - n];
+        s->turned[n] = h[SUB - 1 - n];
     for (int n = SUB - 1; n >= 0; n--) {
         int t = n & 3, q = n >> 2;
         float *row = phi + pair_row(n), *next = phi + pair_row(n + 1);
         row[SUB] = 0.0f;
         for (int k = n; k < SUB; k++)
-            row[k] = next[k + 1] + turned[n] * turned[k];
-        own[t][q] = row[n];
-        way[t][q] = d[n] >= 0.0f ? 1.0f : -1.0f;
-        gain[t][q] = fabsf(d[n]);
+            row[k] = next[k + 1] + s->turned[n] * s->turned[k];
+        s->own[t][q] = row[n];
+        s->way[t][q] = d[n] >= 0.0f ? 1.0f : -1.0f;
+        s->gain[t][q] = fabsf(d[n]);
     }
     for (int j = 0; j < 4; j++)
         for (int i = 0; i < usac_track_pulses[mode][j]; i++)
-            track[total++] = j;
+            s->track[total++] = j;
 
     for (int step = 0; step < 2 * total; step++) {
-        int i = step % total, t = track[i], best = 0;
+        int i = step % total, t = s->track[i], best = 0;
         bool again = step >= total;
-        float m[PLACES], e[PLACES];
         /* once all are placed, a pulse is taken out first */
-        float *old = rows[0], *row = rows[1];
-        float was = again ? (float)sign[i] : 0.0f;
+        float *old = s->rows[0], *row = s->rows[1];
+        float was = again ? (float)sign[i] : 0.0f, m[PLACES], e[PLACES];
 
         if (again) {
             all_pairs(phi, pos[i], old);
-            match -= gain[t][pos[i] >> 2];
-            energy -= 2.0f * was * c[pos[i]] - old[pos[i]];
+            match -= s->gain[t][pos[i] >> 2];
+            energy -= 2.0f * was * s->c[pos[i]] - old[pos[i]];
         }
         /* pulses in one place share their sign, which is that of d */
         for (int q = 0; q < PLACES; q++) {
-            float fit = match + gain[t][q], near = c[4 * q + t] - was * old[4 * q + t];
-            e[q] = energy + 2.0f * way[t][q] * near + own[t][q];
+            float fit = match + s->gain[t][q], near = s->c[4 * q + t] - was * old[4 * q + t];
+            e[q] = energy + 2.0f * s->way[t][q] * near + s->own[t][q];
             m[q] = fit * fit / e[q];
         }
         best = SpeechHighest(m, PLACES);
-        match += gain[t][best];
+        match += s->gain[t][best];
         energy = e[best];
 
         int n = 4 * best + t;
         if (again && n == pos[i])
             continue;
-        float s = way[t][best];
+        float way = s->way[t][best];
         pos[i] = n;
-        sign[i] = (int)s;
+        sign[i] = (int)way;
         all_pairs(phi, n, row);
         for (int q = 0; q < SUB; q++)
-            c[q] += s * row[q] - was * old[q];
+            s->c[q] += way * row[q] - was * old[q];
     }
     return total;
 }
 
-void SpeechRespondSparse(const float *v, const float *h, float *y)
+void SpeechRespondSparse(const float *v, const float *h, float *restrict y, float *restrict work)
 {
-    float sum[4][SUB] = {{0}};
+    float (*sum)[SUB] = (float (*)[SUB])work;   /* the pair matrix is idle here */
+    memset(sum, 0, 4 * SUB * sizeof(**sum));
     for (int i = SUB - 1; i >= 0; i--) {
         float *to = sum[(SUB - 1 - i) & 3] + i;
         if (v[i] != 0.0f)
@@ -218,7 +234,7 @@ void SpeechFilterDistances(const float *want, const float *weight, float *dist)
     }
 }
 
-void SpeechGainDrops(float unit, float xy, float yy, float xc, float cc, float ycross, float *drop)
+void SpeechGainDrops(float unit, float xy, float yy, float xc, float cc, float ycross, float *restrict drop)
 {
     for (int k = 0; k < 128; k++) {
         float a = (1.0f / 32768) * (float)usac_lpd_pitch_gain[k], b = unit * usac_lpd_code_gain[k];
@@ -226,13 +242,13 @@ void SpeechGainDrops(float unit, float xy, float yy, float xc, float cc, float y
     }
 }
 
-void SpeechPreEmphasis(const float *x, int len, float *y)
+void SpeechPreEmphasis(const float *x, int len, float *restrict y)
 {
     for (int i = 0; i < len; i++)
         y[i] = x[i] - EMPHASIS * x[i - 1];
 }
 
-void SpeechWindow(const float *x, const float *half, int len, float *y)
+void SpeechWindow(const float *x, const float *half, int len, float *restrict y)
 {
     SpeechPreEmphasis(x, len, y);
     for (int i = 0; i < len / 2; i++)
@@ -241,11 +257,12 @@ void SpeechWindow(const float *x, const float *half, int len, float *y)
         y[len / 2 + i] *= half[len / 2 - 1 - i];
 }
 
-/* The common transform has no such size. x is used as scratch. */
-static void fft256(const float *turn, float *x, float *y)
+/* The common transform has no such size. x is used as scratch. work: three
+ * halves of buffers, 2 * HALF floats each. */
+static void fft256(const float *turn, float *restrict x, float *restrict y, float *restrict work)
 {
     enum { HALF = 128 };
-    float a[2 * HALF], b[2 * HALF], t[2 * HALF];
+    float *a = work, *b = work + 2 * HALF, *t = work + 4 * HALF;
 
     for (int n = 0; n < HALF; n++) {
         float c = n < HALF / 2 ? turn[16 * n] : -turn[2 * TURN - 16 * n], s = turn[abs(TURN - 16 * n)];
@@ -266,9 +283,9 @@ static void fft256(const float *turn, float *x, float *y)
 }
 
 /* A cosine transform of type 4, in place. */
-void SpeechTransform(const float *turn, float *x, int len)
+void SpeechTransform(const float *turn, float *restrict x, int len, float *restrict work)
 {
-    float in[STRETCH * 2], out[STRETCH * 2];
+    float *in = work, *out = work + 2 * STRETCH;
     int half = len / 2, step = 512 / len;
 
     for (int n = 0; n < half; n++) {
@@ -278,7 +295,7 @@ void SpeechTransform(const float *turn, float *x, int len)
         in[half + n] = im * c - re * s;
     }
     if (len == 512)
-        fft256(turn, in, out);
+        fft256(turn, in, out, work + 4 * STRETCH);
     else
         fft_any(in, out, len == 256 ? 7 : 6);
     for (int k = 0; k < half; k++) {
@@ -289,12 +306,12 @@ void SpeechTransform(const float *turn, float *x, int len)
     }
 }
 
-void SpeechLoudness(const float *turn, const float *x, float level[2][BANDS])
+void SpeechLoudness(const float *turn, const float *x, float level[2][BANDS], float *restrict work)
 {
     static const uint8_t edge[BANDS + 1] = {
         1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 14, 16, 19, 22, 26, 31, 37, 44, 52, 62, 74, 88, 106, 127
     };
-    float in[2 * STRETCH], z[2 * STRETCH];
+    float *in = work, *z = work + 2 * STRETCH;
 
     for (int i = 0; i < STRETCH; i++) {
         float w = turn[abs(TURN - 4 - 8 * i)];
@@ -302,7 +319,7 @@ void SpeechLoudness(const float *turn, const float *x, float level[2][BANDS])
         in[STRETCH + i] = w * w * x[STRETCH / 2 + i];
     }
     /* two real spectra out of a complex one */
-    fft256(turn, in, z);
+    fft256(turn, in, z, work + 4 * STRETCH);
     for (int b = 0; b < BANDS; b++) {
         float sum[2] = {0};
         for (int k = edge[b]; k < edge[b + 1]; k++) {
@@ -369,22 +386,34 @@ void SpeechFilterGains(const float *turn, const float *a, float *gain)
 
     for (int k = 0; k <= FULL / 2; k++)
         circle[k] = circle[-k & (FULL - 1)] = k > FULL / 4 ? -turn[2 * TURN - GRAIN * k] : turn[GRAIN * k];
-    for (int b = 0; b < SHAPES; b++) {
-        float re = 0.0f, im = 0.0f;
-        for (int i = 0; i <= ORDER; i++) {
-            int at = (2 * b + 1) * i;
-            re += a[i] * circle[at & (FULL - 1)];
-            im += a[i] * circle[(at - FULL / 4) & (FULL - 1)];
+    /* a band and its mirror from the top differ by signs only */
+    for (int b = 0; b < SHAPES / 2; b++) {
+        float re = a[0] * circle[0], im = a[0] * circle[3 * FULL / 4], reTop = re, imTop = im;
+        for (int i = 1; i <= ORDER; i += 2) {
+            int odd = (2 * b + 1) * i, even = odd + 2 * b + 1;
+            float c = circle[odd & (FULL - 1)], s = circle[(odd - FULL / 4) & (FULL - 1)];
+            re += a[i] * c;
+            im += a[i] * s;
+            reTop -= a[i] * c;
+            imTop += a[i] * s;
+            c = circle[even & (FULL - 1)];
+            s = circle[(even - FULL / 4) & (FULL - 1)];
+            re += a[i + 1] * c;
+            im += a[i + 1] * s;
+            reTop += a[i + 1] * c;
+            imTop -= a[i + 1] * s;
         }
         gain[b] = 1.0f / sqrtf(re * re + im * im);
+        gain[SHAPES - 1 - b] = 1.0f / sqrtf(reTop * reTop + imTop * imTop);
     }
 }
 
-void SpeechShape(float *line, const float *g0, const float *g1, int len)
+void SpeechShape(float *restrict line, const float *g0, const float *g1, int len, float *restrict work)
 {
     int wide = len / SHAPES;
-    float old[1 + 2 * STRETCH] = {0};
+    float *old = work;
 
+    old[0] = 0.0f;
     memcpy(old + 1, line, (size_t)len * sizeof(*line));
     for (int b = 0; b < SHAPES; b++) {
         float sum = g0[b] + g1[b], rise = g1[b] - g0[b], under = 2.0f * g0[b] * g1[b];
@@ -398,7 +427,7 @@ void SpeechShape(float *line, const float *g0, const float *g1, int len)
     }
 }
 
-void SpeechUnshape(float *line, const float *g0, const float *g1, float gain, int len)
+void SpeechUnshape(float *restrict line, const float *g0, const float *g1, float gain, int len)
 {
     int wide = len / SHAPES;
     float last = 0.0f;
@@ -431,7 +460,7 @@ void SpeechFilterFromCosines(const float *cosine, float *a)
         a[j] = (float)(0.5 * (p[j][0] + p[j - 1][0] + p[j][1] - p[j - 1][1]));
 }
 
-void SpeechLagScores(const float *want, const float *past, int count, float *score)
+void SpeechLagScores(const float *want, const float *past, int count, float *restrict score)
 {
     float sum = SpeechDot(past, past, SUB) + 1.0f;
 
@@ -451,7 +480,7 @@ void SpeechLagScores(const float *want, const float *past, int count, float *sco
         score[k] = 0.0f;
 }
 
-void SpeechLineSpectrum(const double *half, int terms, const float *cosine, int count, float *value)
+void SpeechLineSpectrum(const double *half, int terms, const float *cosine, int count, float *restrict value)
 {
     /* a chain of steps, so some at once */
     enum { AT_ONCE = 4 };
@@ -518,7 +547,7 @@ float SpeechFours(const float *line, int len, float *energy)
     return fmaxf(fmaxf(peak[0], peak[1]), fmaxf(peak[2], peak[3]));
 }
 
-void SpeechPerfectRise(const float *turn, const float *x, float *rise)
+void SpeechPerfectRise(const float *turn, const float *x, float *restrict rise)
 {
     for (int t = 0; t < SLOPE; t++) {
         float up = SpeechSlope(turn, t), down = SpeechSlope(turn, -1 - t);

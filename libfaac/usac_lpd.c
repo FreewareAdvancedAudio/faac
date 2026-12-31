@@ -30,7 +30,6 @@
 
 #if FAAC_ENCODER_USAC
 
-enum { SUBFRAMES = 4, QUARTERS = 4, QUARTER = SUB * SUBFRAMES };
 _Static_assert(SLOPE == USAC_SPEECH_SLOPE / 2, "a slope reaches both ways");
 _Static_assert(USAC_SPEECH_PAST % BLOCK == 0, "filters write whole blocks");
 /* A speech frame starts and ends halfway between two transform frames. */
@@ -161,11 +160,6 @@ static void put_lattice(BitStream *bs, const Lattice *l)
 
 /* ---- filters ---- */
 
-typedef struct {
-    float cosine[ORDER];
-    float a[ORDER + 1];
-} Shape;
-
 static void shape_from_cosines(Shape *f) { SpeechFilterFromCosines(f->cosine, f->a); }
 
 static void shape_from_set(Shape *f, const float *set)
@@ -213,9 +207,12 @@ void UsacSpeechInit(UsacSpeech *sp)
 /* Frequencies of the best predictor for the samples around x once pre-emphasized. */
 static void analyze(const UsacSpeech *sp, const float *x, float *set)
 {
-    float w[WINDOW + BLOCK] = {0}, match[ORDER + 1], values[2][GRID];
+    struct { float w[WINDOW + BLOCK], match[ORDER + 1], values[2][GRID]; } *s = (void *)sp->work;
+    float *w = s->w, *match = s->match;
     double r[ORDER + 1], a[ORDER + 2] = {1.0}, half[2][ORDER / 2 + 1];
+    _Static_assert(sizeof(*s) <= SHARED_WORK_LEN * sizeof(float), "analysis must fit the shared buffer");
 
+    memset(w + WINDOW, 0, BLOCK * sizeof(*w));
     SpeechWindow(x - WINDOW / 2, SPEECH_TABLES(sp)->window, WINDOW, w);
     SpeechSlide(w, w, WINDOW, match);
     match[ORDER] = SpeechDot(w, w + ORDER, WINDOW - ORDER);
@@ -241,12 +238,12 @@ static void analyze(const UsacSpeech *sp, const float *x, float *set)
         half[1][i] = a[i] - a[ORDER + 1 - i] + half[1][i - 1];
     }
     for (int h = 0; h < 2; h++)
-        SpeechLineSpectrum(half[h], ORDER / 2, SPEECH_TABLES(sp)->grid, GRID, values[h]);
+        SpeechLineSpectrum(half[h], ORDER / 2, SPEECH_TABLES(sp)->grid, GRID, s->values[h]);
     /* Their roots alternate. */
     int found = 0;
     double from = 1.0, value = line_spectrum(half[0], 1.0);
     for (int i = 0; i < GRID && found < ORDER; ) {
-        double to = SPEECH_TABLES(sp)->grid[i], next = values[found & 1][i];
+        double to = SPEECH_TABLES(sp)->grid[i], next = s->values[found & 1][i];
         if ((next < 0.0) == (value < 0.0)) {
             from = to;
             value = next;
@@ -354,11 +351,12 @@ static void first_stage(int row, float *set)
         set[i] = USAC_LPD_STEP * (float)(at += usac_lpd_steps[i][row]);
 }
 
-static void try_absolute(const float *want, const float *weight, SetChoice *best, int prefix, int prefixBits)
+static void try_absolute(const float *want, const float *weight, SetChoice *best, int prefix, int prefixBits, float *work)
 {
     enum { TRIES = 4 };
-    float dist[TRIES + 1], base[ORDER], all[256];
+    float dist[TRIES + 1], base[ORDER], *all = work;   /* the pair matrix is idle until the frame is coded */
     int row[TRIES + 1];
+    _Static_assert(256 <= (int)SHARED_WORK_LEN, "the distances must fit");
 
     /* A set that follows well from another is hardly beaten by these. */
     if (best->cost < 45.0f)
@@ -403,21 +401,21 @@ static void put_set(BitStream *bs, const SetChoice *c)
 
 /* Codes the frame's sets; want[0] is only sent at a start, else set[0] is given.
  * end: where the bits of sets 1 to 3 end. */
-static void code_sets(BitStream *bs, float want[QUARTERS + 1][ORDER], bool start, float set[QUARTERS + 1][ORDER], int *end)
+static void code_sets(BitStream *bs, float (*want)[ORDER], bool start, float (*set)[ORDER], int *end, float *work)
 {
     static const uint8_t half[2] = {0, 2};
     float weight[ORDER], mean[ORDER];
     SetChoice c;
 
     begin_set(want[4], weight, &c);
-    try_absolute(want[4], weight, &c, 0, 0);
+    try_absolute(want[4], weight, &c, 0, 0, work);
     put_set(bs, &c);
     memcpy(set[4], c.set, sizeof(c.set));
     for (int j = start ? 0 : 1; j < 2; j++) {
         const float *target = want[half[j]];
         begin_set(target, weight, &c);
         try_base(target, weight, set[4], 63.0f, &c, -1, 1, 1, CODE_A);
-        try_absolute(target, weight, &c, 0, 1);
+        try_absolute(target, weight, &c, 0, 1, work);
         put_set(bs, &c);
         memcpy(set[half[j]], c.set, sizeof(c.set));
         end[half[j]] = (int)bs->currentBit;
@@ -425,7 +423,7 @@ static void code_sets(BitStream *bs, float want[QUARTERS + 1][ORDER], bool start
 
     begin_set(want[1], weight, &c);
     try_base(want[1], weight, set[2], 64.0f, &c, -1, 0, 1, CODE_B);
-    try_absolute(want[1], weight, &c, 2, 2);
+    try_absolute(want[1], weight, &c, 2, 2, work);
     put_set(bs, &c);
     memcpy(set[1], c.set, sizeof(c.set));
     end[1] = (int)bs->currentBit;
@@ -434,7 +432,7 @@ static void code_sets(BitStream *bs, float want[QUARTERS + 1][ORDER], bool start
     for (int i = 0; i < ORDER; i++)
         mean[i] = 0.5f * (set[2][i] + set[4][i]);
     try_base(want[3], weight, mean, 65.0f, &c, -1, 0, 1, CODE_C);
-    try_absolute(want[3], weight, &c, 2, 2);
+    try_absolute(want[3], weight, &c, 2, 2, work);
     put_set(bs, &c);
     memcpy(set[3], c.set, sizeof(c.set));
     end[3] = (int)bs->currentBit;
@@ -578,16 +576,6 @@ static void pitch_vector(float *e, int lag)
     e[SUB] = SpeechDot(taps, from + SUB, 32);
 }
 
-/* h applied to v, in place if need be; h has a block of zeros in front. */
-static void respond(const float *v, const float *h, float *y)
-{
-    float back[SUB];
-    for (int i = 0; i < SUB; i++)
-        back[i] = v[SUB - 1 - i];
-    for (int n = 0; n < SUB; n += BLOCK)
-        SpeechSlide(back + SUB - BLOCK - n, h + 1 - BLOCK, n + BLOCK, y + n);
-}
-
 /* 1/A applied to v, by its impulse response; past: the last 16 outputs. out
  * takes those as well. */
 static void synthesize(const float *a, const float *pole, const float *past, float *v, float *out)
@@ -598,15 +586,8 @@ static void synthesize(const float *a, const float *pole, const float *past, flo
     SpeechAllZero(a, ring + ORDER, start, ORDER);
     for (int n = 0; n < ORDER; n++)
         v[n] -= start[n];
-    respond(v, pole, out + ORDER);
+    SpeechRespond(v, pole, out + ORDER);
     memcpy(out, past, ORDER * sizeof(*past));
-}
-
-/* What x gains from a unit pulse at each place; x has SUB zeros behind. */
-static void correlate(const float *x, const float *h, float *d)
-{
-    for (int n = 0; n < SUB; n += BLOCK)
-        SpeechSlide(h, x + n, SUB - n, d + n);
 }
 
 typedef struct {
@@ -617,12 +598,24 @@ typedef struct {
     bool filtered;                      /* y is there */
 } Target;
 
+/* What a quarter with pulses works on. */
+typedef struct {
+    Target t;
+    float exc[USAC_SPEECH_PAST + QUARTER + 1], pre[ORDER + QUARTER];
+    float a[SUBFRAMES][ORDER + 1], poles[SUBFRAMES][ORDER + SUB];
+    Shape mid;
+    /* of a subframe: the pitch vector, plain and smoothed; that after the filter */
+    float v[2][SUB], y[2][SUB];
+    float rest[2 * SUB], hc[SUB], d[SUB], c[SUB], yc[SUB], buf[ORDER + SUB];
+    int pos[MAX_PULSES], sign[MAX_PULSES];
+} Quarter;
+
 /* Match of a whole lag; *power is the energy it leaves the filter with. */
 static float lag_match(const Target *t, int lag, float *y, float *power)
 {
     pitch_vector(t->exc, lag);
     float c = fmaxf(SpeechDot(t->want, t->exc, SUB), 0.0f);
-    respond(t->exc, t->room + ORDER, y);
+    SpeechRespond(t->exc, t->room + ORDER, y);
     *power = SpeechDot(y, y, SUB) + 1.0f;
     return c * c / *power;
 }
@@ -641,18 +634,19 @@ static int index_from_lag(int lag, bool wide, int shift, int low)
 
 /* Picks whole lags by the match with the unfiltered past, then compares a few
  * around the best by what the filter makes of them. */
-static int search_lag(Target *t, bool wide, int shift, int low)
+static int search_lag(Target *t, bool wide, int shift, int low, float *score, float *y)
 {
     enum { MAX_LAGS = 384 };
+    _Static_assert((int)MAX_LAGS <= (int)SHARED_WORK_LEN, "lag scores must fit the shared buffer");
     int first = wide ? 34 + shift : low, last = wide ? 231 + 6 * shift : low + 15, lag = 4 * first;
     int count = last - first + 1, room = (count + BLOCK - 1) & -BLOCK;
-    float *e = t->exc, score[MAX_LAGS], top = -1.0f, energy = 0.0f, best = 0.0f;
+    float *e = t->exc, top = -1.0f, energy = 0.0f, best = 0.0f;
 
     SpeechLagScores(t->want, e - first, count, score);
     /* the best lag, and the best not next to it, each with its true match */
     for (int k = 0; k < 2; k++) {
         int at = SpeechHighest(score, room);
-        float y[SUB], all, match;
+        float all, match;
         if (k && score[at] < 0.5f * best)
             break;
         best = score[at];
@@ -693,20 +687,25 @@ static int search_lag(Target *t, bool wide, int shift, int low)
 /* Codes a quarter's subframes. x: its samples; out: where what the
  * decoder makes of it goes, behind what is before. */
 static void code_quarter(BitStream *bs, UsacSpeechState *st, const float *x, const Shape *start, const Shape *end,
-                         int mode, int shift, float *work, float *out, float *errSum, float *refSum)
+                         int mode, int shift, float *restrict work, float *restrict idle, float *out, float *errSum, float *refSum)
 {
-    float exc[USAC_SPEECH_PAST + QUARTER + 1], *e = exc + USAC_SPEECH_PAST;
-    float a[SUBFRAMES][ORDER + 1], poles[SUBFRAMES][ORDER + SUB] = {{0}};
-    float pre[ORDER + QUARTER], *p = pre + ORDER;
+    Quarter *s = (Quarter *)(idle + Q_QUARTER);
+    SpeechPulseSearch *search = (SpeechPulseSearch *)(work + S_PULSE);
+    float *rest = s->rest, *drop = work;   /* while the pairs are not there */
+    float *e = s->exc + USAC_SPEECH_PAST, *p = s->pre + ORDER;
+    float (*v)[SUB] = s->v, (*y)[SUB] = s->y, *hc = s->hc, *c = s->c;
+    Target *t = &s->t;
     int low = 0;
-    Shape mid;
+    _Static_assert(sizeof(Quarter) <= (Q_QUARTER_LEN + Q_SUB_LEN) * sizeof(float), "a quarter's buffers must fit");
+    _Static_assert(Q_QUARTER % 2 == 0, "pointers are 8-aligned");
+    memset(s->poles, 0, sizeof(s->poles));
 
-    SpeechPreEmphasis(x - ORDER, ORDER + QUARTER, pre);
+    SpeechPreEmphasis(x - ORDER, ORDER + QUARTER, s->pre);
     for (int n = 0; n < ORDER; n++)
-        mid.cosine[n] = 0.5f * (start->cosine[n] + end->cosine[n]);
-    shape_from_cosines(&mid);
+        s->mid.cosine[n] = 0.5f * (start->cosine[n] + end->cosine[n]);
+    shape_from_cosines(&s->mid);
     /* stands for the excitation that short lags repeat, until it is there */
-    SpeechAllZero(mid.a, p, e, QUARTER);
+    SpeechAllZero(s->mid.a, p, e, QUARTER);
     float level = 10.0f * log10f(SpeechDot(e, e, QUARTER) / (float)QUARTER + 1e-3f) - 3.0f;
     int energyIndex = clamp_int((int)lrintf((level - 18.0f) / 12.0f), 0, 3);
     /* Gains go down to 14 dB below this level: before an attack, that is louder
@@ -726,92 +725,89 @@ static void code_quarter(BitStream *bs, UsacSpeechState *st, const float *x, con
 
     for (int i = 0; i < SUBFRAMES; i++) {
         for (int n = 0; n < ORDER; n++)
-            mid.cosine[n] = ((float)(2 * (SUBFRAMES - i) - 1) * start->cosine[n]
+            s->mid.cosine[n] = ((float)(2 * (SUBFRAMES - i) - 1) * start->cosine[n]
                              + (float)(2 * i + 1) * end->cosine[n]) / (2.0f * SUBFRAMES);
-        SpeechFilterFromCosines(mid.cosine, a[i]);
-        poles[i][ORDER] = 1.0f;
+        SpeechFilterFromCosines(s->mid.cosine, s->a[i]);
+        s->poles[i][ORDER] = 1.0f;
     }
-    SpeechAllPole(a[0], poles[0], SUB, SUBFRAMES);
+    SpeechAllPole(s->a[0], s->poles[0], SUB, SUBFRAMES);
 
-    memcpy(exc, st->exc, sizeof(st->exc));
+    memcpy(s->exc, st->exc, sizeof(st->exc));
     for (int i = 0; i < SUBFRAMES; i++, p += SUB, e += SUB) {
-        float aw[ORDER + 1], buf[ORDER + SUB] = {0}, *u = buf + ORDER;
-        const float *filter = a[i], *pole = poles[i] + ORDER;
+        float aw[ORDER + 1], *u = s->buf + ORDER;
+        const float *filter = s->a[i], *pole = s->poles[i] + ORDER;
         float next = e[SUB]; /* a pitch vector takes its place */
         bool wide = !(i & 1);
-        Target t;
-        float *h = t.room + ORDER;
+        float *h = t->room + ORDER;
 
-        t.exc = e;
-        memset(t.x + SUB, 0, SUB * sizeof(*t.x));
-        memset(t.room, 0, ORDER * sizeof(*t.room));
+        t->exc = e;
+        memset(t->x + SUB, 0, SUB * sizeof(*t->x));
+        memset(t->room, 0, ORDER * sizeof(*t->room));
 
         weighted(filter, WEIGHT, aw);
         /* what the past leaves to code */
         SpeechAllZero(filter, p, u, SUB);
-        synthesize(filter, pole, st->miss, u, buf);
-        SpeechAllZero(aw, u, t.x, SUB);
+        synthesize(filter, pole, st->miss, u, s->buf);
+        SpeechAllZero(aw, u, t->x, SUB);
         float last = st->weightedMiss;
         for (int n = 0; n < SUB; n++)
-            t.x[n] = last = t.x[n] + EMPHASIS * last;
+            t->x[n] = last = t->x[n] + EMPHASIS * last;
         SpeechAllZero(aw, pole, u, SUB);
         last = 0.0f;
         for (int n = 0; n < SUB; n++)
             h[n] = last = u[n] + EMPHASIS * last;
-        correlate(t.x, h, t.want);
+        SpeechCorrelate(t->x, h, t->want);
 
-        int index = search_lag(&t, wide, shift, low);
+        int index = search_lag(t, wide, shift, low, work, search->c);
         int lag = lag_from_index(index, wide, shift, &low);
         int rounded = (lag >> 2) + ((lag & 3) == 3);
         PutBit(bs, (uint32_t)index, wide ? 9 : 6);
 
         /* the pitch vector, plain and smoothed */
-        float v[2][SUB], y[2][SUB], gain[2], err[2];
-        memcpy(e, t.v, sizeof(t.v));
+        float gain[2], err[2];
+        memcpy(e, t->v, sizeof(t->v));
         for (int n = 0; n < SUB; n++) {
             v[0][n] = e[n];
             v[1][n] = 0.18f * (e[n - 1] + e[n + 1]) + 0.64f * e[n];
         }
         for (int k = 0; k < 2; k++) {
-            if (!k && t.filtered)
-                memcpy(y[k], t.y, sizeof(t.y));
+            if (!k && t->filtered)
+                memcpy(y[k], t->y, sizeof(t->y));
             else
-                respond(v[k], h, y[k]);
-            float c = SpeechDot(t.x, y[k], SUB), yy = SpeechDot(y[k], y[k], SUB);
-            gain[k] = fminf(fmaxf(c / (yy + 1.0f), 0.0f), 1.2f);
-            err[k] = gain[k] * (gain[k] * yy - 2.0f * c);
+                SpeechRespond(v[k], h, y[k]);
+            float cc = SpeechDot(t->x, y[k], SUB), yy = SpeechDot(y[k], y[k], SUB);
+            gain[k] = fminf(fmaxf(cc / (yy + 1.0f), 0.0f), 1.2f);
+            err[k] = gain[k] * (gain[k] * yy - 2.0f * cc);
         }
         int smooth = err[1] < err[0];
         PutBit(bs, (uint32_t)!smooth, 1);
 
         /* pulses for the rest */
-        float hc[SUB], d[SUB], c[SUB] = {0}, yc[SUB];
-        int pos[MAX_PULSES], sign[MAX_PULSES];
         {
-            float rest[2 * SUB] = {0};
+            memset(c, 0, sizeof(s->c));
+            memset(rest, 0, 2 * SUB * sizeof(*rest));
             for (int n = 0; n < SUB; n++)
-                rest[n] = t.x[n] - gain[smooth] * y[smooth][n];
+                rest[n] = t->x[n] - gain[smooth] * y[smooth][n];
             for (int n = 0; n < SUB; n++)
                 hc[n] = h[n] - 0.3f * h[n - 1];
             for (int n = rounded; n < SUB; n++)
                 hc[n] += 0.85f * hc[n - rounded];
-            correlate(rest, hc, d);
+            SpeechCorrelate(rest, hc, s->d);
         }
-        int pulses = SpeechSearchPulses(mode, hc, d, pos, sign, work);
-        put_pulses(bs, mode, pos, sign);
+        int pulses = SpeechSearchPulses(mode, hc, s->d, s->pos, s->sign, work, search);
+        put_pulses(bs, mode, s->pos, s->sign);
         for (int k = 0; k < pulses; k++)
-            c[pos[k]] += (float)sign[k];
+            c[s->pos[k]] += (float)s->sign[k];
         for (int n = SUB - 1; n > 0; n--)
             c[n] -= 0.3f * c[n - 1];
         for (int n = rounded; n < SUB; n++)
             c[n] += 0.85f * c[n - rounded];
-        SpeechRespondSparse(c, h, yc);
+        SpeechRespondSparse(c, h, s->yc, work);
 
         /* both gains together */
         float unit = expf(2.30258509f / 20.0f * meanEnergy) / sqrtf((0.01f + SpeechDot(c, c, SUB)) / SUB);
-        float xy = SpeechDot(t.x, y[smooth], SUB), yy = SpeechDot(y[smooth], y[smooth], SUB);
-        float xc = SpeechDot(t.x, yc, SUB), cc = SpeechDot(yc, yc, SUB), ycross = SpeechDot(y[smooth], yc, SUB);
-        float drop[128];
+        float xy = SpeechDot(t->x, y[smooth], SUB), yy = SpeechDot(y[smooth], y[smooth], SUB);
+        float xc = SpeechDot(t->x, s->yc, SUB), cc = SpeechDot(s->yc, s->yc, SUB), ycross = SpeechDot(y[smooth], s->yc, SUB);
         SpeechGainDrops(unit, xy, yy, xc, cc, ycross, drop);
         int bestGain = SpeechHighest(drop, 128);
         PutBit(bs, (uint32_t)bestGain, 7);
@@ -821,12 +817,12 @@ static void code_quarter(BitStream *bs, UsacSpeechState *st, const float *x, con
         for (int n = 0; n < SUB; n++)
             u[n] = e[n] = gp * v[smooth][n] + gc * c[n];
         e[SUB] = next;
-        synthesize(filter, pole, st->pre, u, buf);
+        synthesize(filter, pole, st->pre, u, s->buf);
         memcpy(st->pre, u + SUB - ORDER, sizeof(st->pre));
         for (int n = 0; n < ORDER; n++)
             st->miss[n] = p[SUB - ORDER + n] - st->pre[n];
-        st->weightedMiss = t.x[SUB - 1] - gp * y[smooth][SUB - 1] - gc * yc[SUB - 1];
-        float left = SpeechDot(t.x, t.x, SUB) - drop[bestGain];
+        st->weightedMiss = t->x[SUB - 1] - gp * y[smooth][SUB - 1] - gc * s->yc[SUB - 1];
+        float left = SpeechDot(t->x, t->x, SUB) - drop[bestGain];
         *errSum += left;
         last = out[-1];
         for (int n = 0; n < SUB; n++)
@@ -851,12 +847,14 @@ static void code_quarter(BitStream *bs, UsacSpeechState *st, const float *x, con
 
 /* Codes the first len of 2 len samples that a correction should add, the rest
  * being 0. noise: mean square of the weighted error around it. */
-static void code_alias(BitStream *bs, const float *want, int len, const float *a, float noise)
+static void code_alias(BitStream *bs, const float *want, int len, const float *a, float noise, float *work)
 {
-    float aw[ORDER + 1], pad[ORDER + SLOPE] = {0}, d[SLOPE], line[SLOPE], peak = 0.0f;
-    float turn[4 * SLOPE]; /* cosine at the odd multiples of pi / (4 len) */
+    float aw[ORDER + 1], *turn = work, *pad = turn + 4 * SLOPE, *d = pad + ORDER + SLOPE, *line = d + SLOPE;
+    float peak = 0.0f; /* turn: cosine at the odd multiples of pi / (4 len) */
     Lattice part;
+    _Static_assert(4 * SLOPE + ORDER + SLOPE + 2 * SLOPE <= SHARED_WORK_LEN, "the correction must fit");
     weighted(a, DECODER_WEIGHT, aw);
+    memset(pad, 0, (ORDER + SLOPE) * sizeof(*pad));
     memcpy(pad + ORDER, want, (size_t)len * sizeof(*want));
     SpeechAllZero(aw, pad + ORDER, d, len);
     for (int i = 0; i < 4 * len; i++)
@@ -882,7 +880,7 @@ static void code_alias(BitStream *bs, const float *want, int len, const float *a
 }
 
 /* What a normal frame lacks before speech starts at x[0]. */
-static void alias_before(BitStream *bs, const float *x, int len, const float *a, float noise)
+static void alias_before(BitStream *bs, const float *x, int len, const float *a, float noise, float *work)
 {
     float want[SLOPE];
     for (int j = 0; j < len; j++) {
@@ -891,12 +889,12 @@ static void alias_before(BitStream *bs, const float *x, int len, const float *a,
     }
     /* The loop fills len of it, which the checker does not follow. */
     // cppcheck-suppress uninitvar
-    code_alias(bs, want, len, a, noise);
+    code_alias(bs, want, len, a, noise, work);
 }
 
 /* What a normal frame lacks after speech ended at x[0], beyond what the decoder
  * makes up from the speech. */
-static void alias_after(BitStream *bs, const UsacSpeechState *st, const float *x, int len)
+static void alias_after(BitStream *bs, const UsacSpeechState *st, const float *x, int len, float *work)
 {
     const float *end = st->out + USAC_SPEECH_OUT;
     float want[SLOPE], ring[ORDER + SLOPE] = {0}, last = end[-1];
@@ -911,7 +909,7 @@ static void alias_after(BitStream *bs, const UsacSpeechState *st, const float *x
         want[j] = c * (c * (x[j] - last) + s * (x[-1 - j] - end[-1 - j]));
     }
     // cppcheck-suppress uninitvar
-    code_alias(bs, want, len, shape.a, st->noise);
+    code_alias(bs, want, len, shape.a, st->noise, work);
 }
 
 /* Bits of a frame besides pulses: header, energies, lags, gains and about 85 for
@@ -928,24 +926,11 @@ static int pick_mode(int budget)
 
 /* ---- transform blocks ---- */
 
-enum { LONGEST = 2 * QUARTER, HALF_BYTES = USAC_SPEECH_HALF_BYTES, SUBS = QUARTERS * SUBFRAMES };
+enum { LONGEST = 2 * QUARTER, HALF_BYTES = USAC_SPEECH_HALF_BYTES };
 /* What an error must exceed to matter, per subframe. */
 #define WEIGHTED_FLOOR (30.0f * SUB)
 /* How much louder than what is before it an attack is. */
 #define ATTACK_RATIO 32.0f
-
-/* What all parts of a frame are coded from. */
-typedef struct {
-    UsacSpeech *sp;
-    const float *x;                     /* the source */
-    Shape shape[QUARTERS + 1];
-    float gain[QUARTERS + 1][SHAPES];   /* of the decoder's weighting */
-    /* how the source sounds: its spectra, the filters that weight errors and what they leave of it */
-    float loudness[2 * QUARTERS][BANDS], weight[SUBS][ORDER + 1], energy[SUBS];
-    int left;                           /* half length of the frame's first slope */
-    int mode;                           /* of the pulses */
-    bool start;
-} Frame;
 
 typedef UsacSpeechAttempt Attempt;
 
@@ -958,13 +943,24 @@ static float first_slope(const float *turn, int t, int half)
 
 /* Scales and rounds lines to fit the room, and codes them into data[]. row: the
  * context, then what they leave. Returns the lines' step. */
-static float fit_lines(uint8_t *data, int *bits, UsacAcRow *row, const float *line, int len, int room, bool reset, int *best, float *excess)
+static float fit_lines(uint8_t *restrict data, int *bits, UsacAcRow *restrict row, const float *line, int len, int room, bool reset, int *restrict best, float *excess, float *restrict energy, float *restrict idle)
 {
-    enum { TRIES = 6 };
-    float energy[LONGEST / 4], step = 1.0f, want = (float)room / (1.0f + *excess);
-    UsacAcRow before = *row;
+    enum { TRIES = 6, TRIAL_BYTES = 640 }; /* a trial may take more than there is room for */
+    float step = 1.0f, want = (float)room / (1.0f + *excess);
     BitStream bs;
-    int q[LONGEST] = {0}, used = 0, coded = 0, lines = 0;
+    struct {
+        int q[LONGEST];
+        UsacAcRow ctx, after;
+        uint16_t queue[USAC_AC_QUEUE];
+        uint8_t trial[TRIAL_BYTES];
+    } *s = (void *)(idle + Q_QUARTER);  /* a join comes later */
+    int *q = s->q;
+    int used = 0, coded = 0, lines = 0;
+    _Static_assert(sizeof(*s) <= Q_QUARTER_LEN * sizeof(float), "the lines and their code must fit");
+    _Static_assert((int)(LONGEST / 4) <= (int)S_PULSE_LEN, "the energies must fit");
+
+    memset(q, 0, (size_t)len * sizeof(*q));
+    s->ctx = *row;
     /* no line may exceed 2^13 */
     float low = fmaxf(log2f(SpeechFours(line, len, energy)) - 12.9f, -8.0f), octaves = low + 9.0f;
 
@@ -978,19 +974,18 @@ static float fit_lines(uint8_t *data, int *bits, UsacAcRow *row, const float *li
         float scale = k < TRIES ? exp2f(-octaves) : 0.0f;
 
         if (SpeechRound(line, scale, len, q, &signs) || !k || k == TRIES) {
-            uint8_t trial[HALF_BYTES];
-            UsacAcRow after = before;
-            InitBitStream(&bs, trial, sizeof(trial));
-            int filled = UsacCodeMagnitudes(&bs, &after, q, len, len, reset);
+            s->after = s->ctx;
+            InitBitStream(&bs, s->trial, TRIAL_BYTES);
+            int filled = UsacCodeMagnitudes(&bs, &s->after, q, len, len, reset, s->queue);
             used = (int)bs.currentBit + signs;
             if ((used <= room && used > *bits) || k == TRIES) {
                 *bits = used;
-                *row = after;
+                *row = s->after;
                 step = scale > 0.0f ? 1.0f / scale : 1.0f;
                 coded = (int)bs.currentBit;
                 lines = filled;
                 memcpy(best, q, (size_t)len * sizeof(*q));
-                memcpy(data, trial, sizeof(trial));
+                memcpy(data, s->trial, HALF_BYTES);
             }
         }
         if (want > 1.0f)
@@ -1006,7 +1001,7 @@ static float fit_lines(uint8_t *data, int *bits, UsacAcRow *row, const float *li
 
 /* Lines as a decoder has them before their gain. noise: what it puts in place
  * of eight lines that are 0. gain: of each eight low lines. */
-static void decoded_lines(const int *q, int len, float noise, float *out, float *gain)
+static void decoded_lines(const int *q, int len, float noise, float *restrict out, float *restrict gain)
 {
     float energy[LONGEST / 32], top = 0.0f, least = 0.1f;
 
@@ -1032,10 +1027,11 @@ static void decoded_lines(const int *q, int len, float noise, float *out, float 
 
 /* Adopts the last len samples of output before end, as x is of the source:
  * replaced ones, or new ones that the excitation has yet to move on for. */
-static void settle(UsacSpeechState *st, const float *end, const float *x, int len, bool fresh, const float *a)
+static void settle(UsacSpeechState *st, const float *end, const float *x, int len, bool fresh, const float *a, float *restrict idle)
 {
-    float room[ORDER + LONGEST], res[LONGEST], aw[ORDER + 1], *p = room + ORDER;
+    float *room = idle + Q_QUARTER + 4 * SLOPE, *res = room + ORDER + LONGEST, aw[ORDER + 1], *p = room + ORDER;
     int keep = min(len, USAC_SPEECH_PAST);
+    _Static_assert(4 * SLOPE + (ORDER + LONGEST) + LONGEST <= Q_QUARTER_LEN, "settle must fit past fix, before and rise");
 
     SpeechPreEmphasis(end - len - ORDER, len + ORDER, room);
     SpeechAllZero(a, p, res, len);
@@ -1051,16 +1047,24 @@ static void settle(UsacSpeechState *st, const float *end, const float *x, int le
     }
 }
 
+/* What a join takes of the subframe vectors' region. */
+enum { JOIN = ORDER + 3 * SLOPE };
+
 /* Codes what is wanted where pulses and a block meet; step: of its lines, as the
  * block has it. fix: what the decoder adds, 2 SLOPE samples. */
-static void code_join(BitStream *bs, const float *turn, const float *want, const float *a, const float *step, float *fix)
+static void code_join(BitStream *bs, const float *turn, const float *want, const float *a, const float *step, float *restrict fix, float *restrict idle)
 {
-    float aw[ORDER + 1], room[ORDER + 2 * SLOPE] = {0}, *y = room + ORDER, line[SLOPE];
+    float aw[ORDER + 1], *room = idle + Q_SUB, *y = room + ORDER, *line = room + ORDER + 2 * SLOPE;
+    /* a join's transform is short; it fits past fix, before and rise */
+    float *tw = idle + Q_QUARTER + 4 * SLOPE;
+    _Static_assert((int)JOIN <= (int)Q_SUB_LEN, "the join must fit");
+    _Static_assert(4 * SLOPE + 2 * 2 * STRETCH <= Q_QUARTER_LEN, "the join's transform must fit");
 
     weighted(a, DECODER_WEIGHT, aw);
+    memset(room, 0, (ORDER + 2 * SLOPE) * sizeof(*room));
     memcpy(y, want, SLOPE * sizeof(*want));
     SpeechAllZero(aw, y, line, SLOPE);
-    SpeechTransform(turn, line, SLOPE);
+    SpeechTransform(turn, line, SLOPE, tw);
     for (int b = 0; b < SLOPE / 8; b++) {
         Lattice part;
         for (int k = 8 * b; k < 8 * b + 8; k++)
@@ -1071,22 +1075,24 @@ static void code_join(BitStream *bs, const float *turn, const float *want, const
         for (int k = 0; k < 8; k++)
             y[8 * b + k] = (float)part.point[k] * step[min(8 * b + k, SLOPE / 4)];
     }
-    SpeechTransform(turn, y, SLOPE);
+    SpeechTransform(turn, y, SLOPE, tw);
     memset(room, 0, ORDER * sizeof(*room));
     SpeechAllPole(aw, room, 2 * SLOPE, 1);
     memcpy(fix, y, 2 * SLOPE * sizeof(*fix));
 }
 
 /* Codes len samples from quarter q on; out: as above. */
-static void code_block(const Frame *f, UsacSpeechState *st, float *out, BitStream *bs, int q, int len, int target)
+static void code_block(const Frame *f, UsacSpeechState *st, float *restrict out, BitStream *bs, int q, int len, int target)
 {
     const float *x = f->x + q * QUARTER, *turn = SPEECH_TABLES(f->sp)->turn, *g0 = f->gain[q], *g1 = f->gain[q + len / QUARTER];
     const float *a = f->shape[q].a;
     bool first = f->start && !q, pulses = !first && !st->block, reset = !st->context;
     int left = first ? f->left : SLOPE;
-    float *line = f->sp->work, *sent = line + LONGEST, *coded = sent + LONGEST, low[LONGEST / 32];
+    float *w = f->sp->work, *idle = f->sp->idle, *line = w, *sent = line + LONGEST, *coded = sent + LONGEST, bank[LONGEST / 32];
     int *lines = (int *)(coded + LONGEST);
+    float *fix = idle + Q_QUARTER, *before = fix + 2 * SLOPE, *rise = before + SLOPE;
     _Static_assert(4 * LONGEST <= SHARED_WORK_LEN, "a block and its variants must fit the shared buffer");
+    _Static_assert(4 * SLOPE + 2 * 2 * STRETCH <= Q_QUARTER_LEN, "the join's transform must fit past fix, before and rise");
 
     /* the window's slopes fold back; the transform takes the block reversed */
     for (int t = 0; t < len; t++)
@@ -1095,8 +1101,8 @@ static void code_block(const Frame *f, UsacSpeechState *st, float *out, BitStrea
         line[len - 1 - t] = first_slope(turn, -1 - t, left) * x[-1 - t] - first_slope(turn, t, left) * x[t];
         line[t] = -SpeechSlope(turn, t) * x[len - 1 - t] - SpeechSlope(turn, -1 - t) * x[len + t];
     }
-    SpeechTransform(turn, line, len);
-    SpeechShape(line, g0, g1, len);
+    SpeechTransform(turn, line, len, fix);
+    SpeechShape(line, g0, g1, len, fix);
 
     /* The decoder raises the contrast of the low lines. */
     float energy[LONGEST / 32], top = 0.0f, boost = 10.0f;
@@ -1112,9 +1118,10 @@ static void code_block(const Frame *f, UsacSpeechState *st, float *out, BitStrea
     }
 
     /* a join takes about 100 bits */
-    uint8_t data[HALF_BYTES];
+    uint8_t *data = (uint8_t *)(idle + Q_SUB + JOIN);
+    _Static_assert((int)JOIN + (int)HALF_BYTES / 4 <= (int)Q_SUB_LEN, "the bits must fit behind the join");
     int bits, zeros = 0, flag = !f->sp->independent && !st->flagged;
-    float step = fit_lines(data, &bits, &st->row, sent, len, max(target - 10 - flag - (pulses ? 100 : 0), 0), reset, lines, &f->sp->excess), rest = 0.0f;
+    float step = fit_lines(data, &bits, &st->row, sent, len, max(target - 10 - flag - (pulses ? 100 : 0), 0), reset, lines, &f->sp->excess, w + S_PULSE, idle), rest = 0.0f;
 
     /* the level that the noise replaces, a little lower */
     for (int k = len / 6; k < len; k += 8) {
@@ -1127,7 +1134,7 @@ static void code_block(const Frame *f, UsacSpeechState *st, float *out, BitStrea
         }
     }
     int noise = clamp_int(8 - (int)lrintf(0.7f * 16.0f * sqrtf(rest / (float)max(zeros, 1)) / step), 0, 7);
-    decoded_lines(lines, len, (float)(8 - noise) / 16.0f, coded, low);
+    decoded_lines(lines, len, (float)(8 - noise) / 16.0f, coded, bank);
 
     float power = 0.0f, own = 1e-9f, match = 0.0f;
     for (int k = 0; k < len; k++) {
@@ -1141,15 +1148,18 @@ static void code_block(const Frame *f, UsacSpeechState *st, float *out, BitStrea
     int index = clamp_int((int)lrintf(28.0f * log10f(gain / unit + 1e-9f)), 0, 127);
     gain = unit * powf(10.0f, (float)index / 28.0f);
     for (int k = 0; k <= SLOPE / 4; k++)
-        st->step[k] = gain / sqrtf((float)(SLOPE * len)) * (k < SLOPE / 4 ? low[k * len / (8 * SLOPE)] : 1.0f);
+        st->step[k] = gain / sqrtf((float)(SLOPE * len)) * (k < SLOPE / 4 ? bank[k * len / (8 * SLOPE)] : 1.0f);
 
     SpeechUnshape(coded, g0, g1, gain, len);
-    SpeechTransform(turn, coded, len);
-    float scale = -2.0f / (float)len, fix[2 * SLOPE] = {0}, before[SLOPE], rise[SLOPE];
+    SpeechTransform(turn, coded, len, fix);
+    float scale = -2.0f / (float)len;
 
+    memset(fix, 0, 2 * SLOPE * sizeof(*fix));
     /* what comes from before */
     if (pulses) {
-        float ring[ORDER + SLOPE] = {0}, want[SLOPE], z = out[-1];
+        float *ring = fix + 4 * SLOPE, *want = ring + ORDER + SLOPE, z = out[-1];
+
+        memset(ring, 0, (ORDER + SLOPE) * sizeof(*ring));
         memcpy(ring, st->pre, sizeof(st->pre));
         SpeechAllPole(a, ring, SLOPE, 1);
         for (int t = 0; t < SLOPE; t++) {
@@ -1158,7 +1168,7 @@ static void code_block(const Frame *f, UsacSpeechState *st, float *out, BitStrea
             before[t] = down * (down * z + up * out[-1 - t]);
             want[t] = x[t] - before[t] - up * scale * coded[len - 1 - t];
         }
-        code_join(bs, turn, want, a, st->step, fix);
+        code_join(bs, turn, want, a, st->step, fix, idle);
     } else {
         SpeechPerfectRise(turn, x, rise);
         for (int t = 0; t < SLOPE; t++) {
@@ -1168,7 +1178,7 @@ static void code_block(const Frame *f, UsacSpeechState *st, float *out, BitStrea
                 out[-1 - t] -= down * scale * coded[len - 1 - t] + rise[t];
         }
         if (!first)
-            settle(st, out, x, SLOPE, false, a);
+            settle(st, out, x, SLOPE, false, a, idle);
     }
     PutBit(bs, (uint32_t)noise, 3);
     PutBit(bs, (uint32_t)index, 7);
@@ -1187,7 +1197,7 @@ static void code_block(const Frame *f, UsacSpeechState *st, float *out, BitStrea
     }
     for (int t = 0; t < 2 * SLOPE; t++)
         out[t] += fix[t];
-    settle(st, out + len, x + len, len, true, f->shape[q + len / QUARTER].a);
+    settle(st, out + len, x + len, len, true, f->shape[q + len / QUARTER].a, idle);
 }
 
 /* Adds the weighted error of len samples from quarter q on and how unlike they
@@ -1206,7 +1216,7 @@ static void judge(const Frame *f, Attempt *to, const float *out, int q, int len,
     }
     for (int i = 0; i < len / QUARTER && to->cost < limit; i++) {
         float loudness[2][BANDS], unlike = 0.0f;
-        SpeechLoudness(SPEECH_TABLES(f->sp)->turn, out - SLOPE + i * QUARTER, loudness);
+        SpeechLoudness(SPEECH_TABLES(f->sp)->turn, out - SLOPE + i * QUARTER, loudness, f->sp->work);
         for (int k = 0; k < 2; k++)
             unlike = SpeechUnlike(f->loudness[2 * (q + i) + k], loudness[k], BANDS, unlike);
         to->cost += 6.0f * unlike;
@@ -1214,19 +1224,19 @@ static void judge(const Frame *f, Attempt *to, const float *out, int q, int len,
 }
 
 /* Changes the end of a block before x[0] so that pulses can follow. */
-static void end_block(BitStream *bs, const float *turn, UsacSpeechState *st, float *out, const float *x, const float *a)
+static void end_block(BitStream *bs, const float *turn, UsacSpeechState *st, float *restrict out, const float *x, const float *a, float *idle)
 {
-    float want[SLOPE], rise[SLOPE], fix[2 * SLOPE];
+    float *fix = idle + Q_QUARTER, *want = fix + 2 * SLOPE, *rise = want + SLOPE;
 
     SpeechPerfectRise(turn, x, rise);
     for (int t = 0; t < SLOPE; t++) {
         out[-1 - t] -= rise[t];
         want[SLOPE - 1 - t] = x[-1 - t] - out[-1 - t];
     }
-    code_join(bs, turn, want, a, st->step, fix);
+    code_join(bs, turn, want, a, st->step, fix, idle);
     for (int t = 0; t < SLOPE; t++)
         out[t - SLOPE] += fix[t];
-    settle(st, out, x, SLOPE, false, a);
+    settle(st, out, x, SLOPE, false, a, idle);
 }
 
 /* Starts an attempt from another; room gets the end of its output. */
@@ -1249,7 +1259,7 @@ static void conclude(const Frame *f, Attempt *to, const BitStream *bs, const flo
 /* Appends a block of len samples. */
 static void extend_block(const Frame *f, const Attempt *from, Attempt *to, int q, int len, int target, float limit)
 {
-    float room[USAC_SPEECH_OUT + LONGEST];
+    float *room = f->sp->work + S_ROOM;
     BitStream bs = resume(from, to, room);
 
     code_block(f, &to->st, room + USAC_SPEECH_OUT, &bs, q, len, target);
@@ -1260,62 +1270,68 @@ static void extend_block(const Frame *f, const Attempt *from, Attempt *to, int q
  * stack that the search for pulses needs. */
 static void extend_pulses(const Frame *f, const Attempt *from, Attempt *to, int q)
 {
-    float room[USAC_SPEECH_OUT + QUARTER], *out = room + USAC_SPEECH_OUT, unused = 0.0f;
+    float *room = f->sp->work + S_ROOM, *out = room + USAC_SPEECH_OUT, unused = 0.0f;
     const float *x = f->x + q * QUARTER;
     UsacSpeechState *st = &to->st;
     BitStream bs = resume(from, to, room);
 
     if (st->block)
-        end_block(&bs, SPEECH_TABLES(f->sp)->turn, st, out, x, f->shape[q].a);
+        end_block(&bs, SPEECH_TABLES(f->sp)->turn, st, out, x, f->shape[q].a, f->sp->idle);
     st->block = false;
-    code_quarter(&bs, st, x, &f->shape[q], &f->shape[q + 1], f->mode, f->sp->shift, f->sp->work, out, &unused, NULL);
+    code_quarter(&bs, st, x, &f->shape[q], &f->shape[q + 1], f->mode, f->sp->shift, f->sp->work, f->sp->idle, out, &unused, NULL);
     conclude(f, to, &bs, room, q, QUARTER, HUGE_VALF);
 }
 
 /* Codes a frame from what suits each part: pulses or a block for a quarter, or a
  * block for a half. The first attempt has the state before; returns that after. */
-static UsacSpeechState *code_mixed(UsacSpeech *sp, const float *x, float set[QUARTERS + 1][ORDER],
+static UsacSpeechState *code_mixed(UsacSpeech *sp, const float *x, float (*set)[ORDER],
                                    const uint8_t *setData, const int *setEnd, bool brief, int budget, BitStream *bs)
 {
     enum { HEADER = 3 + 5 + 3, PULSES_COST = 30 };
-    Frame f = { .sp = sp, .x = x, .left = brief ? SLOPE / 2 : SLOPE, .mode = pick_mode(budget), .start = !sp->now };
+    Frame *f = (Frame *)(sp->work + S_FRAME);
+    _Static_assert(S_FRAME % 2 == 0, "pointers are 8-aligned");
     Attempt *best = &sp->attempt[0], *spare[3] = { &sp->attempt[1], &sp->attempt[2], &sp->attempt[3] };
-    uint8_t data[HALF_BYTES];
+    uint8_t *data = (uint8_t *)(sp->work + S_DATA);
     int room = budget - HEADER - setEnd[3], kind[QUARTERS], bits[2];
     float err = 0.0f, ref = 0.0f;
     UsacSpeechState *st = &best->st;
     float aw[ORDER + 1];
     bool alias = st->block;
 
+    f->sp = sp;
+    f->x = x;
+    f->left = brief ? SLOPE / 2 : SLOPE;
+    f->mode = pick_mode(budget);
+    f->start = !sp->now;
     st->flagged = false;
     st->context = sp->now && st->context && !sp->independent;
     for (int q = 0; q <= QUARTERS; q++) {
-        shape_from_set(&f.shape[q], set[q]);
-        weighted(f.shape[q].a, DECODER_WEIGHT, aw);
-        SpeechFilterGains(SPEECH_TABLES(sp)->turn, aw, f.gain[q]);
+        shape_from_set(&f->shape[q], set[q]);
+        weighted(f->shape[q].a, DECODER_WEIGHT, aw);
+        SpeechFilterGains(SPEECH_TABLES(sp)->turn, aw, f->gain[q]);
     }
     for (int i = 0; i < SUBS; i++) {
-        const Shape *from = &f.shape[i / SUBFRAMES];
+        const Shape *from = &f->shape[i / SUBFRAMES];
         Shape mid;
-        float part = ((float)(i % SUBFRAMES) + 0.5f) / SUBFRAMES, left[SUB];
+        float part = ((float)(i % SUBFRAMES) + 0.5f) / SUBFRAMES, *left = sp->idle;
         for (int n = 0; n < ORDER; n++)
             mid.cosine[n] = from[0].cosine[n] + part * (from[1].cosine[n] - from[0].cosine[n]);
         shape_from_cosines(&mid);
-        weighted(mid.a, WEIGHT, f.weight[i]);
-        SpeechAllZero(f.weight[i], x + i * SUB, left, SUB);
-        ref += f.energy[i] = SpeechDot(left, left, SUB);
+        weighted(mid.a, WEIGHT, f->weight[i]);
+        SpeechAllZero(f->weight[i], x + i * SUB, left, SUB);
+        ref += f->energy[i] = SpeechDot(left, left, SUB);
     }
     for (int q = 0; q < QUARTERS; q++)
-        SpeechLoudness(SPEECH_TABLES(sp)->turn, x + q * QUARTER - SLOPE, f.loudness + 2 * q);
+        SpeechLoudness(SPEECH_TABLES(sp)->turn, x + q * QUARTER - SLOPE, f->loudness + 2 * q, sp->work);
 
     /* A block would spread an attack over all its time, and its end overlaps the
      * start of the next quarter. */
     bool attack[QUARTERS] = {0};
-    float past = f.energy[0];
+    float past = f->energy[0];
     for (int i = 1; i < SUBS; i++) {
-        if (f.energy[i] > ATTACK_RATIO * (past + WEIGHTED_FLOOR))
+        if (f->energy[i] > ATTACK_RATIO * (past + WEIGHTED_FLOOR))
             attack[i / SUBFRAMES] = attack[(i - 1) / SUBFRAMES] = true;
-        past = 0.5f * (past + f.energy[i]);
+        past = 0.5f * (past + f->energy[i]);
     }
 
     for (int h = 0; h < 2; h++) {
@@ -1324,23 +1340,38 @@ static UsacSpeechState *code_mixed(UsacSpeech *sp, const float *x, float set[QUA
 
         memset(&best->cost, 0, sizeof(*best) - offsetof(Attempt, cost));
         Attempt *start = best;
-        for (int q = 2 * h; q < 2 * h + 2; q++) {
-            Attempt *pulses = spare[0], *block = spare[1];
-            if (attack[q]) {
-                extend_pulses(&f, best, pulses, q);
+        /* its quarters, then one block for both, which hardly ever beats pulses twice */
+        for (int k = 0; k < 3; k++) {
+            bool both = k == 2;
+            int q = 2 * h + k % 2;
+            if (both && (!(kind[q] + kind[q + 1]) || attack[q] || attack[q + 1]))
+                break;
+            Attempt *pulses = spare[0], *block = spare[both ? 0 : 1];
+            if (!both && attack[q]) {
+                extend_pulses(f, best, pulses, q);
                 kind[q] = 0;
                 spare[0] = spare[2];
                 spare[2] = best = pulses;
                 continue;
             }
-            extend_block(&f, best, block, q, QUARTER, (room - best->bits) / (QUARTERS - q), HUGE_VALF);
+            extend_block(f, both ? start : best, block, q, both ? LONGEST : QUARTER,
+                         both ? room / (2 - h) + saved : (room - best->bits) / (QUARTERS - q),
+                         both ? best->cost + (float)saved : HUGE_VALF);
+            if (both) {
+                if (block->cost - (float)saved < best->cost) {
+                    spare[0] = best;
+                    best = block;
+                    kind[q] = kind[q + 1] = 2;
+                }
+                break;
+            }
             /* What pulses would cost more, fitted to speech. They take the most
              * time and win where a block did badly or they won just before. */
             float limit = block->cost - PULSES_COST;
             float margin = 110.0f + (best->st.block ? 80.0f : 0.0f) + 0.3f * sp->margin - (block->cost - best->cost) / 3.0f;
             kind[q] = 1;
             if (margin <= -40.0f) {
-                extend_pulses(&f, best, pulses, q);
+                extend_pulses(f, best, pulses, q);
                 kind[q] = pulses->cost >= limit;
                 margin = fmaxf(pulses->cost - limit, -200.0f);
             }
@@ -1348,16 +1379,6 @@ static UsacSpeechState *code_mixed(UsacSpeech *sp, const float *x, float set[QUA
             best = spare[kind[q]];
             spare[kind[q]] = spare[2];
             spare[2] = best;
-        }
-        /* one block for both hardly ever beats pulses twice */
-        if (kind[2 * h] + kind[2 * h + 1] && !attack[2 * h] && !attack[2 * h + 1]) {
-            Attempt *whole = spare[0];
-            extend_block(&f, start, whole, 2 * h, 2 * QUARTER, room / (2 - h) + saved, best->cost + (float)saved);
-            if (whole->cost - (float)saved < best->cost) {
-                spare[0] = best;
-                best = whole;
-                kind[2 * h] = kind[2 * h + 1] = 2;
-            }
         }
         spare[2] = start;
         err += best->err;
@@ -1368,7 +1389,7 @@ static UsacSpeechState *code_mixed(UsacSpeech *sp, const float *x, float set[QUA
     }
     alias = sp->now ? alias != (kind[0] > 0) : !kind[0];
 
-    PutBit(bs, (uint32_t)f.mode, 3);
+    PutBit(bs, (uint32_t)f->mode, 3);
     PutBit(bs, (uint32_t)(kind[0] < 2 ? kind[0] + 2 * kind[1] + (kind[2] < 2 ? 4 * kind[2] + 8 * kind[3] : 20)
                           : kind[2] < 2 ? 16 + kind[2] + 2 * kind[3] : 24), 5);
     PutBit(bs, 0, 1);               /* no post filter */
@@ -1382,7 +1403,7 @@ static UsacSpeechState *code_mixed(UsacSpeech *sp, const float *x, float set[QUA
             PutBit(bs, setData[k >> 3] >> (7 - (k & 7)) & 1, 1);
     if (!sp->now && alias) {
         PutBit(bs, brief, 1);
-        alias_before(bs, x, f.left, f.shape[0].a, err / FRAME_LEN);
+        alias_before(bs, x, f->left, f->shape[0].a, err / FRAME_LEN, sp->work);
     }
     st = &best->st;
     st->noise = err / FRAME_LEN;
@@ -1394,7 +1415,7 @@ static UsacSpeechState *code_mixed(UsacSpeech *sp, const float *x, float set[QUA
 
 static UsacSpeechState *code_frame(UsacSpeech *sp, UsacSpeechState *st, const float *x, bool brief, int budget, BitStream *bs)
 {
-    float want[QUARTERS + 1][ORDER], set[QUARTERS + 1][ORDER];
+    float (*want)[ORDER] = (void *)sp->idle, (*set)[ORDER] = (void *)sp->attempt->data;
     bool start = !sp->now;
     int setEnd[QUARTERS];
     uint8_t setData[48];
@@ -1402,20 +1423,22 @@ static UsacSpeechState *code_frame(UsacSpeech *sp, UsacSpeechState *st, const fl
     Shape from, to;
     float err = 0.0f, ref[2] = {0};
     int mode = pick_mode(budget);
+    _Static_assert((QUARTERS + 1) * ORDER <= HALF_BYTES / 4, "the sets must fit");
 
     for (int q = start ? 0 : 1; q <= QUARTERS; q++)
         analyze(sp, x + q * QUARTER, want[q]);
     if (!start)
         memcpy(set[0], st->set, sizeof(st->set));
     InitBitStream(&setBits, setData, sizeof(setData));
-    code_sets(&setBits, want, start, set, setEnd);
+    code_sets(&setBits, want, start, set, setEnd, sp->work);
     memcpy(st->set, set[4], sizeof(st->set));
     shape_from_set(&from, set[0]);
     if (start) {
         /* Taking the normal frame before for perfect spares its decoding. */
         memset(st, 0, sizeof(*st));
         memcpy(st->set, set[4], sizeof(st->set));
-        float pre[ORDER + USAC_SPEECH_PAST];
+        float *pre = sp->idle;
+        _Static_assert(ORDER + USAC_SPEECH_PAST <= Q_QUARTER_LEN, "the start's pre-emphasis must fit");
         SpeechPreEmphasis(x - ORDER - USAC_SPEECH_PAST, ORDER + USAC_SPEECH_PAST, pre);
         SpeechAllZero(from.a, pre + ORDER, st->exc, USAC_SPEECH_PAST);
         memcpy(st->pre, pre + USAC_SPEECH_PAST, sizeof(st->pre));
@@ -1430,10 +1453,10 @@ static UsacSpeechState *code_frame(UsacSpeech *sp, UsacSpeechState *st, const fl
     PutBit(bs, !start, 1);
     PutBit(bs, start, 1);           /* aliasing correction present */
     for (int q = 0; q < QUARTERS; q++) {
-        float room[USAC_SPEECH_OUT + QUARTER];
+        float *room = sp->work + S_ROOM;
         shape_from_set(&to, set[q + 1]);
         memcpy(room, st->out, sizeof(st->out));
-        code_quarter(bs, st, x + q * QUARTER, &from, &to, mode, sp->shift, sp->work, room + USAC_SPEECH_OUT, &err, ref);
+        code_quarter(bs, st, x + q * QUARTER, &from, &to, mode, sp->shift, sp->work, sp->idle, room + USAC_SPEECH_OUT, &err, ref);
         memcpy(st->out, room + QUARTER, sizeof(st->out));
         if (start && q == 0)
             st->noise = err / QUARTER;
@@ -1443,7 +1466,7 @@ static UsacSpeechState *code_frame(UsacSpeech *sp, UsacSpeechState *st, const fl
     if (start) {
         PutBit(bs, brief, 1);
         shape_from_set(&from, set[0]);
-        alias_before(bs, x, brief ? SLOPE / 2 : SLOPE, from.a, st->noise);
+        alias_before(bs, x, brief ? SLOPE / 2 : SLOPE, from.a, st->noise, sp->work);
     }
     st->noise = err / FRAME_LEN;
     st->source = ref[0] / FRAME_LEN;
@@ -1461,16 +1484,13 @@ static void track(float *mean, float value)
  * speech: a level that keeps changing and loud parts that are well predicted. */
 static void try_speech(faacEncStruct *h, UsacSpeech *sp, bool brief, float energy, int budget, int limit)
 {
-    float *x = h->freqBuff[0];
     UsacSpeechState *trial = &sp->attempt[0].st;
     BitStream bs;
 
     *trial = sp->state;
-    memcpy(x, h->audioFIFO[0][FIFO_CURR], FRAME_LEN * sizeof(*x));
-    memcpy(x + FRAME_LEN, h->audioFIFO[0][FIFO_AHEAD1], FRAME_LEN * sizeof(*x));
 
     InitBitStream(&bs, sp->data[!sp->slot], sizeof(sp->data[0]));
-    trial = code_frame(sp, trial, x + BEFORE, brief, budget, &bs);
+    trial = code_frame(sp, trial, h->audioFIFO[0][FIFO_CURR] + BEFORE, brief, budget, &bs);
     sp->nextBits = (int)bs.currentBit;
 
     track(&sp->sent, energy);
@@ -1496,6 +1516,7 @@ void UsacSpeechPlan(faacEncStruct *h, CoderInfo *ci)
     bool brief = ci->block_type == ONLY_SHORT_WINDOW;
 
     sp->work = h->gpsyInfo.sharedWorkBuffLong;
+    sp->idle = h->freqBuff[0];
     sp->before = sp->now;
     sp->now = sp->next;
     sp->bits = sp->nextBits;
@@ -1512,7 +1533,7 @@ void UsacSpeechPlan(faacEncStruct *h, CoderInfo *ci)
     } else if (sp->before && !sp->now) {
         BitStream bs;
         InitBitStream(&bs, sp->alias, sizeof(sp->alias));
-        alias_after(&bs, &sp->state, h->audioFIFO[0][FIFO_PAST] + BEFORE, brief ? SLOPE / 2 : SLOPE);
+        alias_after(&bs, &sp->state, h->audioFIFO[0][FIFO_PAST] + BEFORE, brief ? SLOPE / 2 : SLOPE, sp->work);
         sp->aliasBits = (int)bs.currentBit;
     }
 

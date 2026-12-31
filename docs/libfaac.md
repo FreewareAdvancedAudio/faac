@@ -521,17 +521,21 @@ not guarantees:
 
 - Add the output buffer (`info.max_output_bytes`, 8 KiB in all rows) and your input
   buffer.
+- Where xHE-AAC can use its speech mode (mono, 16–24 kHz, up to 32 kbit/s, no SBR),
+  the encoder's work buffer takes about 12 KiB at 16 kHz and 17 KiB above, instead of
+  8.5 KiB.
 - Shared tables are separate from the heap. Writable ones are built at first open
   and stay in static storage; measure static storage on your target.
 - Encoding takes 2 to 3 KiB of stack on an ESP32-S3, for AAC-LC, HE-AAC and xHE-AAC
-  alike, so the default main task of ESP-IDF (3.5 KiB) can encode. Add what your own code needs:
-  an overflow can surface later as heap corruption, as in `faac_encoder_close()`.
-- The speech mode of xHE-AAC takes up to 26 KiB. Give mono xHE-AAC a task of 32 KiB.
+  alike, its speech mode included, so the default main task of ESP-IDF (3.5 KiB) can
+  encode. Add what your own code needs: an overflow can surface later as heap
+  corruption, as in `faac_encoder_close()`.
 - `-Dconst-tables=true` stores those tables as constant data instead. That frees
   about 20 KB of static RAM for about 20 KB more flash, and the first open no longer
-  computes them. The speech mode of xHE-AAC takes 6 KB less heap.
-  Encoding can be slower where flash is. On ESP-IDF, a linker fragment
-  as in [Tables in flash](libfaad.md#tables-in-flash) with `fft:twiddles`,
+  computes them. The speech mode of xHE-AAC takes 5 KB less heap. Use it on an
+  ESP32-S3, where encoding is about as fast with it. Encoding can be slower where
+  flash is. On ESP-IDF, a linker fragment as in
+  [Tables in flash](libfaad.md#tables-in-flash) with `fft:twiddles`,
   `filtbank:mdct_cos`, `filtbank:mdct_sin` and `filtbank:window_long` keeps the most
   used ones in RAM (16 KB).
 - Sizes follow pointer width, alignment and options such as `-Dmax-channels`.

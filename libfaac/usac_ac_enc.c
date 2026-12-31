@@ -24,13 +24,8 @@
 
 #if FAAC_ENCODER_USAC
 
-/* Symbols wait here as offsets into usac_ac_cum: the coder's serial arithmetic
+/* Symbols are queued as offsets into usac_ac_cum: the coder's serial arithmetic
  * then runs in a loop of its own, free of the mispredictions of the pairs. */
-enum {
-    QUEUE_FLUSH = 512,      /* a flushed queue takes the zero tail of a window */
-    PAIR_MAX = 64           /* |x| < 2^31 takes 29 escapes and refinements */
-};
-
 typedef struct {
     BitAccumulator *bits;
     uint64_t acc;   /* bits not yet settled, and below them 16 bits of low */
@@ -207,9 +202,8 @@ static int zero_tail(const Coder *coder, Walk *k, int i, int pairs, uint16_t *qu
     return 2;
 }
 
-int UsacCodeMagnitudes(BitStream *bs, UsacAcRow *row, const int *x, int lg, int N, bool reset)
+int UsacCodeMagnitudes(BitStream *bs, UsacAcRow *row, const int *x, int lg, int N, bool reset, uint16_t *queue)
 {
-    uint16_t queue[QUEUE_FLUSH + PAIR_MAX];
     int pairs = lg >> 1, coded = pairs, count = 0;
     BitAccumulator bits;
     Coder c = {&bits, 0, (uint64_t)1 << 32, 0, 0};
@@ -239,7 +233,7 @@ int UsacCodeMagnitudes(BitStream *bs, UsacAcRow *row, const int *x, int lg, int 
         while (esc--)
             queue[count++] = (uint16_t)(USAC_AC_REF + 4 * (!(a >> (esc + 1)) ? 1 : !(b >> (esc + 1)) ? 0 : 2)
                                         + ((a >> esc & 1) | (b >> esc & 1) << 1));
-        if (count >= QUEUE_FLUSH) {
+        if (count >= USAC_AC_FLUSH) {
             code(&c, queue, count);
             count = 0;
         }
@@ -282,7 +276,8 @@ void UsacCodeSigns(BitStream *bs, const int *x, int lg)
 
 void UsacCodeSpectrum(BitStream *bs, UsacAcRow *row, const int *x, int lg, int N, bool reset)
 {
-    UsacCodeSigns(bs, x, UsacCodeMagnitudes(bs, row, x, lg, N, reset));
+    uint16_t queue[USAC_AC_QUEUE];
+    UsacCodeSigns(bs, x, UsacCodeMagnitudes(bs, row, x, lg, N, reset, queue));
 }
 
 #endif

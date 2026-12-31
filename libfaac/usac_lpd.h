@@ -20,8 +20,10 @@
 #include "bitstream.h"
 #include "coder.h"
 #include "usac_ac.h"
+#include "usac_lpd_dsp.h"
 
 struct faacEncStruct;
+struct UsacSpeech;
 
 enum { USAC_SPEECH_SLOPE = 256 }; /* what a normal frame overlaps speech by */
 
@@ -49,11 +51,35 @@ enum { USAC_SPEECH_PAST = 411 + 17 + 4, USAC_SPEECH_OUT = USAC_SPEECH_SLOPE / 2 
 enum { USAC_SPEECH_WINDOW = 640, USAC_SPEECH_GRID = 256 };
 
 enum { USAC_SPEECH_TURN = 1024 };
+_Static_assert((int)TURN == (int)USAC_SPEECH_TURN, "the speech turn is the cosine table's");
+
+/* Subframes per quarter, quarters per frame, and a quarter's samples. */
+enum { SUBFRAMES = 4, QUARTERS = 4, QUARTER = SUB * SUBFRAMES };
 
 typedef struct {
     float window[USAC_SPEECH_WINDOW / 2], grid[USAC_SPEECH_GRID];
     float turn[USAC_SPEECH_TURN + 1];   /* a quarter turn of a cosine */
 } UsacSpeechTables;
+
+typedef struct {
+    float cosine[ORDER];
+    float a[ORDER + 1];
+} Shape;
+
+enum { SUBS = QUARTERS * SUBFRAMES };
+
+/* What all parts of a frame are coded from. */
+typedef struct {
+    struct UsacSpeech *sp;
+    const float *x;                     /* the source */
+    Shape shape[QUARTERS + 1];
+    float gain[QUARTERS + 1][SHAPES];   /* of the decoder's weighting */
+    /* how the source sounds: its spectra, the filters that weight errors and what they leave of it */
+    float loudness[2 * QUARTERS][BANDS], weight[SUBS][ORDER + 1], energy[SUBS];
+    int left;                           /* half length of the frame's first slope */
+    int mode;                           /* of the pulses */
+    bool start;
+} Frame;
 
 /* Encoder state after a speech frame. */
 typedef struct {
@@ -73,7 +99,7 @@ typedef struct {
 } UsacSpeechState;
 
 /* A way to code half a frame. */
-enum { USAC_SPEECH_HALF_BYTES = 640 };
+enum { USAC_SPEECH_HALF_BYTES = 336 };
 typedef struct {
     UsacSpeechState st;                 /* after it */
     float cost, err;                    /* to choose by; the weighted error's energy */
@@ -105,8 +131,29 @@ typedef struct UsacSpeech {
     float margin;                       /* expected cost of pulses less that of a block */
     float excess;                       /* bits that lines take above the estimate, as a share */
     UsacSpeechAttempt *attempt;         /* four if mixed, else one */
-    float *work;                        /* the encoder's shared buffer */
+    float *work;                        /* the encoder's shared buffer, enlarged by the speech gate */
+    float *idle;                        /* freqBuff */
 } UsacSpeech;
+
+/* The speech chain's buffers, in floats. What holds pointers starts at an even
+ * index, 8-aligned. In the shared work buffer, which the speech gate enlarges: */
+enum {
+    S_PULSE = (SUB + 1) * (SUB + 2) / 2 + 1, /* the search for pulses, behind its pair matrix */
+    S_PULSE_LEN = sizeof(SpeechPulseSearch) / sizeof(float),
+    S_ROOM = S_PULSE + S_PULSE_LEN,     /* the end of the output an attempt works on */
+    SPEECH_SHARED_LEN = S_ROOM + USAC_SPEECH_OUT + QUARTER,
+    /* only where blocks mix with pulses */
+    S_DATA = SPEECH_SHARED_LEN + QUARTER + 1, /* the first half's bits */
+    S_FRAME = S_DATA + USAC_SPEECH_HALF_BYTES / 4,
+    SPEECH_MIXED_SHARED_LEN = S_FRAME + (int)((sizeof(Frame) + sizeof(float) - 1) / sizeof(float))
+};
+/* In freqBuff, which is idle between the input and the spectrum: */
+enum {
+    Q_QUARTER = 0,                      /* a quarter's buffers, or those of a block's joins and lines */
+    Q_QUARTER_LEN = 7 * STRETCH,
+    Q_SUB = Q_QUARTER + Q_QUARTER_LEN,  /* more of a quarter's, or a join and a block's bits */
+    Q_SUB_LEN = FRAME_LEN + DATASIZE - Q_SUB
+};
 
 void UsacSpeechInit(UsacSpeech *sp);
 
