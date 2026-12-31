@@ -502,7 +502,10 @@ static int plan_bands(faacEncStruct *h, CoderInfo *ci, const float *xr, NoisePla
         for (int b = 0; b < n; b++) {
             if (want[b] == INT_MIN)
                 continue;
-            if (QuantizeBand(ci, gxr, g, b, want[b], be[b].peak_energy, lastSf,
+            /* A joint band's peak is scaled down with its sum. Its lines need the
+             * real one, or they pass the largest value a stream can hold. */
+            float peak = be[b].peak_energy * (be[b].own / be[b].sum);
+            if (QuantizeBand(ci, gxr, g, b, want[b], peak, lastSf,
                              q + groupStart * BLOCK_LEN_SHORT, &ci->sf[base + b])) {
                 ci->book[base + b] = BAND_CODED;
                 lastSf = ci->sf[base + b];

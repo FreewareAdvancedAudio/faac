@@ -1165,6 +1165,71 @@ static void test_leftovers(void)
     }
     faac_encoder_close(&enc);
 }
+
+/* The encoder takes a tone in each channel, or in the right one alone, for
+ * nearly mono sound. The right tone stays, and no line passes the largest value
+ * a stream can hold, however quiet the other channel is around a tone. */
+static void test_one_sided(void)
+{
+    enum { SAMPLES = 3 * 48000, CODED = 2 /* usac.c's BAND_CODED: lines, not noise */ };
+    static const struct { float left, right, leftStep, rightStep; int dither; } sound[] = {
+        { 0.0f, 5000.0f, 0.0f, 0.06f, 0 },
+        { 0.0f, 5000.0f, 0.0f, 0.06f, 1 },
+        { 1100.0f, 32000.0f, 0.2f, 0.02f, 0 },
+    };
+    static const int kbps[] = { 64, 96, 160 };
+    static uint8_t out[FRAME_BYTES * 2];
+    int16_t *pcm = calloc(SAMPLES, 2 * sizeof(*pcm));
+
+    FT_REQUIRE(pcm);
+    for (int kind = 0; kind < 9; kind++) {
+        faac_params par;
+        faac_encoder *enc = NULL;
+        faac_encoder_info info = { .struct_size = sizeof(info) };
+        uint32_t got = 0, rng = 7;
+        int at = kind % 3, coded = 0, frames = 0, largest = 0;
+
+        for (int k = 0; k < SAMPLES; k++) {
+            int noise = sound[at].dither ? (int)(ft_rand(&rng) % 3) - 1 : 0;
+            pcm[2 * k] = (int16_t)((int)(sound[at].left * sinf(sound[at].leftStep * (float)k)) + noise);
+            pcm[2 * k + 1] = (int16_t)(sound[at].right * sinf(sound[at].rightStep * (float)k));
+        }
+        FT_REQUIRE(faac_params_init(&par, sizeof(par)) == FAAC_OK);
+        par.sample_rate = 48000;
+        par.channels = 2;
+        par.object_type = FAAC_OBJ_XHE_AAC;
+        par.bit_rate = 1000u * (uint32_t)kbps[kind / 3];
+        par.stream_format = FAAC_STREAM_RAW;
+        par.input_format = FAAC_INPUT_16BIT;
+        FT_REQUIRE(faac_encoder_open(&par, &enc) == FAAC_OK);
+        FT_REQUIRE(faac_encoder_get_info(enc, &info) == FAAC_OK);
+        const faacEncStruct *h = (const faacEncStruct *)enc;
+        const CoderInfo *c = h->coderInfo;
+        /* the line of the right tone, at the core's rate */
+        int line = (int)(sound[at].rightStep / 3.14159265f * (float)info.frame_samples);
+        for (uint32_t pos = 0; pos + info.frame_samples <= SAMPLES; pos += info.frame_samples) {
+            FT_REQUIRE(faac_encoder_encode(enc, pcm + 2 * pos, 2 * info.frame_samples, out, sizeof(out), &got) == FAAC_OK);
+            if (!got || h->usac->frame < 10 || c->block_type == ONLY_SHORT_WINDOW)
+                continue;
+            for (int ch = 0; ch < 2; ch++)
+                for (int b = 0; b < c[ch].sfbn; b++)
+                    for (int i = c[ch].sfb_offset[b]; c[ch].book[b] == CODED && i < c[ch].sfb_offset[b + 1]; i++)
+                        largest = max(largest, abs(((const int *)c[ch].s)[i]));
+            int b = 0;
+            while (c->sfb_offset[b + 1] <= line)
+                b++;
+            frames++;
+            /* a joint band has it in the mid */
+            bool joint = h->usac->pair.msMode == USAC_MS_PREDICT && h->usac->pair.alpha[b / 2] != USAC_ALPHA_UNUSED;
+            coded += c[joint ? 0 : 1].book[b] == CODED;
+        }
+        FT_CHECK(frames > 45);
+        FT_CHECK_INT(coded, frames);
+        FT_CHECK(largest > 0 && largest <= MAX_HUFF_ESC_VAL);
+        FT_REQUIRE(faac_encoder_close(&enc) == FAAC_OK);
+    }
+    free(pcm);
+}
 #endif
 
 int main(void)
@@ -1183,6 +1248,7 @@ int main(void)
     test_merged();
     test_shared_noise();
     test_leftovers();
+    test_one_sided();
 #endif
 
     for (size_t i = 0; i < sizeof(modes) / sizeof(modes[0]); i++) {

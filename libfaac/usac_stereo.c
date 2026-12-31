@@ -449,7 +449,10 @@ void UsacStereo(faacEncStruct *h, CoderInfo *coder)
 #endif
     cl->msPeer = cl->msEl;
     cr->msPeer = cr->msEl;
-    for (int g = 0, start = 0; g < cl->groups.n; start += cl->groups.len[g++])
+    for (int g = 0, start = 0; g < cl->groups.n; start += cl->groups.len[g++]) {
+        /* The mid carries the right channel too: a far quieter left one must not mute it. */
+        if (used && cl->refTotal[g] < 1e-3f * cr->refTotal[g])
+            cl->refTotal[g] = cr->refTotal[g];
         for (int b = 0; b < n; b++) {
             int k = g * n + b, a = pair->alpha[g * stride + b / 2];
             if (a == USAC_ALPHA_UNUSED)
@@ -462,6 +465,7 @@ void UsacStereo(faacEncStruct *h, CoderInfo *coder)
             apply_joint(l + start * BLOCK_LEN_SHORT, r + start * BLOCK_LEN_SHORT, cl->groups.len[g],
                         cl->sfb_offset[b], cl->sfb_offset[b + 1], alpha, midOnly[g * stride + b / 2] ? 0.0f : 1.0f);
         }
+    }
 }
 #endif
 
