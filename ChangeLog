@@ -20,6 +20,8 @@ Unreleased
 	  codes at 32 kHz there
 	* AAC-LC keeps attacks sharper that are wide in the stereo image, in VBR
 	  and at 128 to 160 kbit/s in stereo
+	* AAC-LC at 128 kbit/s in stereo codes more of the treble instead of replacing
+	  it with noise, which could ring, in ABR and CBR
 	* HE-AAC and xHE-AAC blur sounds less that are panned far to one side, above
 	  48 kbit/s in stereo
 
