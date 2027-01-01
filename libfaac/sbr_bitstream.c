@@ -158,25 +158,34 @@ static void settle_balance(SBRInfo *sbr, const SbrFrameData *fd, int ch0, int pa
 #endif
 
 /* Coupled rendition of a pair from the channels' own levels: the level of
- * (L + R) / 2, and the balance L - R at half resolution around its center. */
-static void couple_envelopes(SBRInfo *sbr, const SbrFrameData *fd, int ch0)
+ * (L + R) / 2, and the balance L - R at half resolution around its center.
+ * False if cplGuard is set and a band is 12 dB or more apart. */
+static bool couple_envelopes(SBRInfo *sbr, const SbrFrameData *fd, int ch0)
 {
     int amp = fd->eff_amp_res;
     int pan = amp ? 12 : 24;
-    const int8_t *restrict left = fd->ch[ch0].envData[0], *restrict right = fd->ch[ch0 + 1].envData[0];
-    int8_t *restrict level = sbr->cpl[0].envData[0], *restrict balance = sbr->cpl[1].envData[0];
+    int limit = amp ? 4 : 8;   /* 12 dB */
+    int nb = sbr_frame_bands(sbr, fd);
 
-    for (int b = 0; b < fd->numEnvelopes * SBR_MAX_BANDS; b++) {
-        int l = left[b], r = right[b];
-        int d = l > r ? l - r : r - l;
-        /* the louder side plus log2((1 + 2^-d) / 2) in level steps, rounded */
-        level[b] = (int8_t)((l > r ? l : r) - (d >= 2) - (!amp && d >= 5));
-        balance[b] = (int8_t)((clamp_int(pan + l - r, 0, 2 * pan) + 1) >> 1);
+    for (int e = 0; e < fd->numEnvelopes; e++) {
+        const int8_t *restrict left = fd->ch[ch0].envData[e];
+        const int8_t *restrict right = fd->ch[ch0 + 1].envData[e];
+        int8_t *restrict level = sbr->cpl[0].envData[e];
+        int8_t *restrict balance = sbr->cpl[1].envData[e];
+        for (int b = 0; b < nb; b++) {
+            int l = left[b], r = right[b];
+            int d = l > r ? l - r : r - l;
+            if (sbr->cplGuard && d >= limit) return false;
+            /* the louder side plus log2((1 + 2^-d) / 2) in level steps, rounded */
+            level[b] = (int8_t)((l > r ? l : r) - (d >= 2) - (!amp && d >= 5));
+            balance[b] = (int8_t)((clamp_int(pan + l - r, 0, 2 * pan) + 1) >> 1);
+        }
     }
 #if FAAC_ENCODER_USAC
     if (SbrIsUsac(sbr))
         settle_balance(sbr, fd, ch0, pan);
 #endif
+    return true;
 }
 
 /* What envelope e of channel ch is coded against in time: the one before it,
@@ -310,15 +319,15 @@ static int SbrWrite(SBRInfo *sbr, const SbrFrameData *fd, BitStream *bs, int id_
     enum { SBR_DRY_RUN_CAPACITY = 2048 };
     BitStream dry;
 
-    if (nch == 2) couple_envelopes(sbr, fd, ch0);
+    int passes = 1 + (nch == 2 && couple_envelopes(sbr, fd, ch0));
 
     /* The fill_element's cnt field must precede the payload in the bitstream,
      * so its size is needed before anything is written: each layout is sized
      * through the bounded counting stream (a pair is coupled when smaller,
      * ties favor coupled) and the last pass writes the winner. One call site
      * in a loop, so -O3 has no constant nch to clone on. */
-    for (int pass = 0; pass <= nch; pass++) {
-        int write = pass == nch;
+    for (int pass = 0; pass <= passes; pass++) {
+        int write = pass == passes;
         BitStream *out = bs;
 
         if (write) {
@@ -365,8 +374,7 @@ int SbrWriteUsacFrame(SBRContext *sCtx, BitStream *bs, int nch, int ch0, int ind
         sbr->headerDecided = 1;
     }
     put_usac_header(sbr, fd, bs, independent);
-    if (nch == 2) {
-        couple_envelopes(sbr, fd, ch0);
+    if (nch == 2 && couple_envelopes(sbr, fd, ch0)) {
         for (int pass = 0; pass < 2; pass++) {
             BitStream dry;
             InitBitStream(&dry, NULL, DRY_RUN_CAPACITY);

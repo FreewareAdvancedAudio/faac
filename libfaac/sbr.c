@@ -184,6 +184,7 @@ void SbrUpdate(SBRInfo *sbr, unsigned long bitRate)
     unsigned long rate_per_ch = bitRate / sbr->numChannels;
     sbr->numEnvFixFix = (rate_per_ch >= SBR_FOUR_ENV_BITRATE_BPS) ? 4 : 1;
     sbr->rich = rate_per_ch >= SBR_RICH_BPS;
+    sbr->cplGuard = rate_per_ch > SBR_CPL_GUARD_BPS;
     /* A crossover near the core ceiling (~11.6 kHz) maximizes MOS while the
      * core is bit-starved: parametric reconstruction below 10 kHz is audible
      * and generally inferior to that core. A rich core can afford SBR from

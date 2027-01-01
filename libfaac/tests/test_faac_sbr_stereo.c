@@ -13,13 +13,15 @@
  * Lesser General Public License for more details.
  */
 
-/* SBR crossover by bitrate. */
+/* SBR crossover and stereo coupling by bitrate. */
 #include <stdio.h>
 #include "faac.h"
 #include "../frame.h"
 #include "../sbr.h"
 #include "../sbr_internal.h"
 #include "test_faac_pcm.h"
+
+enum { FRAME = 2 * FRAME_LEN };
 
 static faac_encoder *open_stereo_cbr(enum faac_object_type obj, uint32_t bitrate)
 {
@@ -39,29 +41,73 @@ static faac_encoder *open_stereo_cbr(enum faac_object_type obj, uint32_t bitrate
 }
 
 static void check_config(enum faac_object_type obj, uint32_t bitrate,
-                         int want_start_freq)
+                         int want_start_freq, bool want_cpl_guard)
 {
     faac_encoder *enc = open_stereo_cbr(obj, bitrate);
     const SBRContext *ctx = ((faacEncStruct *)enc)->sbrContext;
     FT_REQUIRE(ctx != NULL);
     const SBRInfo *sbr = ctx->sbrInfo;
     FT_REQUIRE(sbr != NULL);
-    FT_CHECK_INT(sbr->bs_start_freq, want_start_freq);
+    if (want_start_freq >= 0)
+        FT_CHECK_INT(sbr->bs_start_freq, want_start_freq);
+    FT_CHECK_INT(sbr->cplGuard ? 1 : 0, want_cpl_guard ? 1 : 0);
     FT_REQUIRE(faac_encoder_close(&enc) == FAAC_OK);
 }
 
-static void test_crossover(void)
+static void test_crossover_and_guard_thresholds(void)
 {
-    check_config(FAAC_OBJ_HE_AAC_V1, 32000,  SBR_START_FREQ_DEFAULT);
-    check_config(FAAC_OBJ_HE_AAC_V1, 40000,  SBR_START_FREQ_RICH);
-    check_config(FAAC_OBJ_HE_AAC_V1, 48000,  SBR_START_FREQ_RICH);
-    check_config(FAAC_OBJ_HE_AAC_V1, 64000,  SBR_START_FREQ_RICH);
-    check_config(FAAC_OBJ_HE_AAC_V1, 96000,  SBR_START_FREQ_RICH);
-    check_config(FAAC_OBJ_HE_AAC_V1, 128000, SBR_START_FREQ_DEFAULT);
+    check_config(FAAC_OBJ_HE_AAC_V1, 32000,  SBR_START_FREQ_DEFAULT, false);
+    check_config(FAAC_OBJ_HE_AAC_V1, 40000,  SBR_START_FREQ_RICH,    false);
+    check_config(FAAC_OBJ_HE_AAC_V1, 48000,  SBR_START_FREQ_RICH,    false);
+    check_config(FAAC_OBJ_HE_AAC_V1, 64000,  SBR_START_FREQ_RICH,    true);
+    check_config(FAAC_OBJ_HE_AAC_V1, 96000,  SBR_START_FREQ_RICH,    true);
+    check_config(FAAC_OBJ_HE_AAC_V1, 128000, SBR_START_FREQ_DEFAULT, true);
+#if FAAC_ENCODER_USAC
+    check_config(FAAC_OBJ_XHE_AAC, 48000, -1, false);
+    check_config(FAAC_OBJ_XHE_AAC, 64000, -1, true);
+#endif
+}
+
+static int encode_coupled_state(enum faac_object_type obj, uint32_t bitrate, int right_div)
+{
+    static uint8_t out[8192];
+    static int16_t pcm[FRAME * 2];
+    faac_encoder *enc = open_stereo_cbr(obj, bitrate);
+    const SBRInfo *sbr = ((faacEncStruct *)enc)->sbrContext->sbrInfo;
+    uint32_t rng = 0x12345678u, got = 0;
+    int last_coupled = -1;
+
+    for (int frame = 0; frame < 12; frame++) {
+        for (int k = 0; k < FRAME; k++) {
+            int16_t sample = (int16_t)((int)(ft_rand(&rng) % 32001u) - 16000);
+            pcm[2 * k]     = sample;
+            pcm[2 * k + 1] = (int16_t)(sample / right_div);
+        }
+        FT_REQUIRE(faac_encoder_encode(enc, pcm, FRAME * 2, out, sizeof(out), &got) == FAAC_OK);
+        if (got > 0 && sbr->frameCount > 4)
+            last_coupled = sbr->ch[0].ref[sbr->frameCount & 1].coupled;
+    }
+    FT_REQUIRE(last_coupled >= 0);
+    FT_REQUIRE(faac_encoder_close(&enc) == FAAC_OK);
+    return last_coupled;
+}
+
+static void test_coupling_guard(void)
+{
+    /* A right channel 24 dB down is too far apart to couple. */
+    FT_CHECK_INT(encode_coupled_state(FAAC_OBJ_HE_AAC_V1, 64000, 1),  1);
+    FT_CHECK_INT(encode_coupled_state(FAAC_OBJ_HE_AAC_V1, 64000, 16), 0);
+    /* A starved stream couples it all the same. */
+    FT_CHECK_INT(encode_coupled_state(FAAC_OBJ_HE_AAC_V1, 48000, 16), 1);
+#if FAAC_ENCODER_USAC
+    FT_CHECK_INT(encode_coupled_state(FAAC_OBJ_XHE_AAC, 64000, 1),  1);
+    FT_CHECK_INT(encode_coupled_state(FAAC_OBJ_XHE_AAC, 64000, 16), 0);
+#endif
 }
 
 int main(void)
 {
-    test_crossover();
+    test_crossover_and_guard_thresholds();
+    test_coupling_guard();
     return ft_failures ? 1 : 0;
 }

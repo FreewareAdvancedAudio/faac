@@ -131,6 +131,7 @@ struct SBRInfo {
     bool sparse;           /* start higher; likewise */
 #endif
     bool rich;             /* core has bits to spare: selects the SBR_*_RICH settings */
+    bool cplGuard;         /* do not couple a widely panned pair (SBR_CPL_GUARD_BPS) */
 
     /* --- per-frame state --- */
     /* The header decision is made once per access unit, on the first write
