@@ -178,6 +178,12 @@ soun = [box(b'trak', box(b'tkhd', words(0, 0, 0, i), bytes(68)),
 put('faam_tags', 'ossfuzz_591884486', b'\x01' + bytes(5) + box(
     b'moov', box(b'mvhd', words(0, 0, 0, 1000, 1000), bytes(80)), box(b'mvex'), *soun))
 
+# xHE-AAC tracks: the mode, the frame count, then a size and that many bytes for each frame.
+# The first two bits of a frame say whether it is a sync sample.
+for name, mode in (('usac', 16), ('usac_late_config', 48), ('usac_fragmented', 17), ('usac_faststart', 20)):
+    put('faam_roundtrip', 'seed_' + name, bytes([mode, 7]) + b''.join(
+        bytes([9, 0x40 if i % 3 else 0x80 if i == 3 else 0xC0]) + bytes(9) for i in range(8)))
+
 if faac:
     with tempfile.TemporaryDirectory() as tmp:
         m4a = encode(tmp, 's.m4a', bytes(40000), '--title', 'seed')
@@ -206,9 +212,11 @@ if faac:
                     ('core', 48000, 2, 128), ('sbr', 48000, 2, 40), ('ps', 48000, 2, 16),
                     ('speech_16k', 16000, 1, 16), ('speech_24k', 24000, 1, 32)):
                 if channels <= max_channels:
-                    put('faad_mp4', 'seed_usac_' + name, encode(
+                    usac_m4a = encode(
                         tmp, 'usac.m4a', bursts(rate // 4, channels, 0.6), '--overwrite', '-R', str(rate),
-                        '--profile', 'usac', '-b', str(kbps), '--cbr', channels=channels))
+                        '--profile', 'usac', '-b', str(kbps), '--cbr', channels=channels)
+                    for h in ('faam_demux', 'faad_mp4'):
+                        put(h, 'seed_usac_' + name, usac_m4a)
         if adts:
             put('faad_adts', 'seed_adts', b'\x01' + bytes(3) + adts)
             put('frontend_adts_header', 'seed_adts', adts[:64])

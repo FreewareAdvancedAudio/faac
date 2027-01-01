@@ -176,7 +176,7 @@ int UsacWriteCues(UsacEncoder *u, const UsacCues *cues, BitStream *bs);
 void UsacCopyBits(BitStream *bs, const uint8_t *src, int count);
 
 /* An independent frame starts afresh; a decoder can join there. */
-enum { USAC_INDEPENDENT_PERIOD = 32 };
+enum { USAC_INDEPENDENT_PERIOD = 32, USAC_CONFIG_PERIOD = 2 * USAC_INDEPENDENT_PERIOD };
 static inline bool UsacIndependent(const UsacEncoder *u) { return u->frame % USAC_INDEPENDENT_PERIOD == 0; }
 #endif
 

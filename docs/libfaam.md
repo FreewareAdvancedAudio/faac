@@ -20,6 +20,7 @@
 - [Moving the index to the front](#moving-the-index-to-the-front)
 - [Files with many tracks](#files-with-many-tracks)
 - [Reading MP4 for the FAAD decoder](#reading-mp4-for-the-faad-decoder)
+  - [Seeking](#seeking)
 - [Thread safety](#thread-safety)
 - [Examples](#examples)
 - [ABI compatibility](#abi-compatibility)
@@ -74,7 +75,7 @@ demuxer can hold) and `flags` with `FAAM_LIB_*` bits.
 
 | Feature | Option (default) | Runtime check | When absent |
 |---|---|---|---|
-| H.264/H.265, including Annex-B input and avc3/hev1 | `muxer-video` (true) | `FAAM_LIB_VIDEO` | Video muxing and nonzero CTS offsets return `FAAM_ERR_NOT_BUILT`. Video sample entries demux as `FAAM_CODEC_GENERIC` without sync/CTS parsing |
+| H.264/H.265, including Annex-B input and avc3/hev1 | `muxer-video` (true) | `FAAM_LIB_VIDEO` | Video muxing and nonzero CTS offsets return `FAAM_ERR_NOT_BUILT`. Video sample entries demux as `FAAM_CODEC_GENERIC` without CTS parsing |
 | Fragmented MP4 | `muxer-fragmented` (true) | `FAAM_LIB_FRAGMENTED` | Fragmented muxing and demuxing return `FAAM_ERR_NOT_BUILT` |
 | Chapters | `muxer-chapters` (true) | `FAAM_LIB_CHAPTERS` | Muxing with chapters and `faam_update_chapters_stream()` return `FAAM_ERR_NOT_BUILT`. The demuxer reports no chapters, and `faam chapter` says the build has no chapter support |
 
@@ -249,8 +250,9 @@ faam_status faam_update_chapters_stream(const faam_io *io, const faam_chapter *c
    - The major brand is a 5-byte NUL-terminated string with padding spaces kept, and
      is empty without `ftyp`.
 3. Set `faam_frame_loc.struct_size` and call `next_frame_loc` to inspect the next
-   sample without advancing. `flags` carries `FAAM_FRAME_KEYFRAME` for a sync sample
-   (all audio samples are keyframes). `read_frame` reads and advances; a NULL buffer
+   sample without advancing. `flags` carries `FAAM_FRAME_KEYFRAME` for a sync sample,
+   where decoding can start: every AAC-LC and HE-AAC frame, but only some of xHE-AAC
+   (see [Seeking](#seeking)). `read_frame` reads and advances; a NULL buffer
    skips the frame, and a too-small buffer reports the needed size without advancing.
    Stop on `FAAM_END_OF_STREAM` and report negative statuses. The `faam_demuxer_get_*`
    queries take a const handle and never move the cursor.
@@ -288,7 +290,8 @@ width and height, and clockwise rotation (0, 90, 180 or 270; other matrices read
 4. Write one encoded access unit per `faam_muxer_write_frame()` call, in decode order
    per track; tracks may interleave. `duration_ticks` is the DTS delta and
    `cts_offset` is PTS minus DTS. `frame_bytes` must be nonzero. Pass
-   `FAAM_FRAME_KEYFRAME` for video sync samples; audio ignores it.
+   `FAAM_FRAME_KEYFRAME` for video sync samples. Audio ignores it: the muxer finds the
+   sync samples of xHE-AAC in the frames and lists them in `stss`.
 5. Finalize to write the progressive moov and sample tables and patch mdat, or to
    close the last fragment. Repeating a successful finalize succeeds; writing or
    updating afterwards is invalid. `faam_muxer_get_info()` (set `struct_size`)
@@ -533,9 +536,8 @@ and `flags`) and call `faam_muxer_update()`:
   update after finalize returns `FAAM_ERR_INVALID_ARGUMENT`.
 - Language is the first three ISO 639-2/T letters, lowercased. Short input or any
   non-letter gives `und`.
-- Any AAC object type is carried as opaque `codec_data`. xHE-AAC/USAC passes through
-  the same way, untested end to end, and its channel count is not derived from the
-  USAC configuration.
+- Any AAC object type is carried as opaque `codec_data`. The muxer only checks whether
+  it is xHE-AAC, and does not derive the channel count from its configuration.
 
 ## Video tracks
 
@@ -737,6 +739,29 @@ Run `./m4a_decode input.m4a output.pcm`. On a little-endian host, compare with
 PCM, so byte-swap the example's output first on a big-endian host. Without
 `--no-gapless` the CLI trims container priming, padding and decoder delay, so its
 output differs.
+
+### Seeking
+
+There is no seek call, as the demuxer only moves forward. Walk the file once and keep
+`file_offset`, `frame_bytes`, `duration_ticks` and `flags` of each frame. Then, to seek:
+
+1. Find the frame at the target time from the sum of the durations.
+2. Go back a frame or two, as the first output after a flush is incomplete, and from
+   there to the nearest frame with `FAAM_FRAME_KEYFRAME`.
+3. Call `faad_decoder_flush()`.
+4. Read the frames at their `file_offset`, decode them, and drop the PCM before the
+   target.
+
+| Profile | Sync samples | Frames to go back |
+|---|---|---|
+| AAC-LC, HE-AAC | every frame | one or two |
+| xHE-AAC from `faac` | every 64th frame | up to 65 |
+| xHE-AAC from other encoders | as listed in the file | varies |
+
+In xHE-AAC a sync sample is a frame that is independent and brings a pre-roll, as ISO/IEC
+23003-3 has it. `faac` repeats only the configuration in the pre-roll, hence the frame or
+two to go back. Files without `stss`, such as those from FAAC 3.2, report every frame as
+a sync sample. There, use only frames whose first bit is set.
 
 ## Thread safety
 

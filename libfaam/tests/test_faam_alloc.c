@@ -209,7 +209,7 @@ static faam_status mux_run(const faam_muxer_config *cfg, int io_failure)
     faam_muxer *m = (faam_muxer *)0x1;
     faam_status st = faam_muxer_open(cfg, &io, &m);
     if (st != FAAM_OK) { CHECK(!m); return st; }
-    uint8_t frame[256] = {0};
+    uint8_t frame[256] = {0x80}; /* a sync sample if it were xHE-AAC, which grows the list */
     unsigned opened = g_allocs;
     for (unsigned i = 0; i < FRAMES && st == FAAM_OK; i++) {
         st = faam_muxer_write_frame(m, 1, frame, sizeof(frame), 1024 + i % 2, 0, FAAM_FRAME_KEYFRAME);

@@ -2265,7 +2265,57 @@ static void test_chapter_hostile_input(void) {
     free(h.buf);
 }
 
+/* Players start decoding only at sync samples. In xHE-AAC these are the few frames that are
+ * independent and bring a pre-roll; the fifth one here is only the former. */
+static void test_usac_sync_samples(void) {
+    static const uint8_t asc_usac[4] = { 0xF9, 0x46, 0x43, 0x62 };
+    static const uint8_t stss[] = { 0, 0, 0, 24, 's', 't', 's', 's', 0, 0, 0, 0, 0, 0, 0, 2,
+                                    0, 0, 0, 1, 0, 0, 0, 9 };
+    for (int usac = 0; usac < 2; usac++) for (int kind = 0; kind < 3; kind++) {
+        bool fragmented = kind == 1, late = kind == 2;
+        if (fragmented && !FAAM_MUXER_FRAGMENTED) continue;
+        const uint8_t *asc = usac ? asc_usac : asc_lc_44k;
+        uint32_t asc_len = usac ? sizeof(asc_usac) : ASC_LEN;
+        memfile f = {0};
+        faam_muxer_config cfg;
+        faam_track_config tracks[8];
+        CHECK(faam_muxer_config_init(&cfg, sizeof(cfg)) == FAAM_OK);
+        cfg.fragment_ms = fragmented ? 1000 : 0;
+        faam_track_config tc = { .struct_size = sizeof(tc), .track_type = FAAM_TRACK_AUDIO, .codec_id = FAAM_CODEC_AAC,
+                                 .track_id = 1, .timescale = 48000, .sample_rate = 48000, .channels = 2,
+                                 .codec_data = late ? NULL : asc, .codec_data_len = late ? 0 : asc_len };
+        CHECK(test_append_track(&cfg, tracks, &tc, NULL) == FAAM_OK);
+        faam_io io = mem_io(&f);
+        faam_muxer *m = NULL;
+        CHECK(faam_muxer_open(&cfg, &io, &m) == FAAM_OK);
+        for (int i = 0; i < 12; i++) {
+            uint8_t frame[4] = { i % 4 ? 0x40 : i == 4 ? 0x80 : 0xC0, 1, 2, 3 };
+            CHECK(faam_muxer_write_frame(m, 1, frame, sizeof(frame), 2048, 0, FAAM_FRAME_KEYFRAME) == FAAM_OK);
+        }
+        if (late) CHECK(faam_muxer_update(m, &(faam_muxer_update_params){ .struct_size = sizeof(faam_muxer_update_params), .flags = FAAM_UPDATE_CODEC_DATA, .track_id = 1, .codec_data = asc, .codec_data_len = asc_len }) == FAAM_OK);
+        CHECK(faam_muxer_finalize(m) == FAAM_OK);
+        faam_muxer_close(&m);
+        int lists = 0, right = 0;
+        for (size_t i = 4; i + sizeof(stss) - 4 <= f.len; i++) {
+            lists += !memcmp(f.buf + i, "stss", 4);
+            right += !memcmp(f.buf + i - 4, stss, sizeof(stss));
+        }
+        CHECK(lists == (usac && !fragmented) && right == lists);
+        faam_demuxer *d = open_mem(&f, 0);
+        for (int i = 0; i < 12; i++) {
+            uint8_t got[4]; uint32_t n;
+            faam_frame_loc loc = { .struct_size = sizeof(loc) };
+            CHECK(faam_demuxer_next_frame_loc(d, &loc) == FAAM_OK);
+            CHECK(!!(loc.flags & FAAM_FRAME_KEYFRAME) == (!usac || i % 8 == 0));
+            CHECK(faam_demuxer_read_frame(d, got, sizeof(got), &n) == FAAM_OK);
+        }
+        faam_demuxer_close(&d);
+        free(f.buf);
+    }
+}
+
 int main(void) {
+    test_usac_sync_samples();
     test_update_offset_wrap();
     test_update_chunk_table_bounds();
     test_update_open_ended_mdat();

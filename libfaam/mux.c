@@ -446,17 +446,6 @@ faam_status faam_muxer_open(const faam_muxer_config *config, const faam_io *io, 
             faam_muxer_close(&m);
             return FAAM_ERR_NO_MEMORY;
         }
-
-#if FAAM_MUXER_VIDEO
-        if (tr->cfg.track_type == FAAM_TRACK_VIDEO) {
-            tr->stss_capacity = 16;
-            tr->stss_entries = (uint32_t *)AllocMemory(tr->stss_capacity * sizeof(uint32_t));
-            if (!tr->stss_entries) {
-                faam_muxer_close(&m);
-                return FAAM_ERR_NO_MEMORY;
-            }
-        }
-#endif
     }
 
     /* Apple's decoders only honor iTunSMPB/edit-list gapless trimming in
@@ -810,13 +799,17 @@ static bool frag_should_close(const faam_muxer *m, const faam_muxer_track *tr, u
 }
 #endif /* FAAM_MUXER_FRAGMENTED */
 
+/* For an audio track: audioObjectType 42, the escape value 31 and then 42 - 32 in six bits. */
+static bool is_usac(const faam_muxer_track *tr)
+{
+    return tr->codec_data_len >= 2 && (read_u16_be(track_codec(tr)) & 0xFFE0) == 0xF940;
+}
+
 faam_status faam_muxer_write_frame(faam_muxer *muxer, uint32_t track_id, const uint8_t *frame_buf, uint32_t frame_bytes, uint32_t duration_ticks, int32_t cts_offset, uint32_t frame_flags)
 {
     if (muxer && muxer->error) return muxer->error;
     if (!muxer || muxer->finalized || !frame_buf || frame_bytes == 0 || frame_bytes > INT32_MAX || (frame_flags & ~(uint32_t)FAAM_FRAME_KEYFRAME))
         return FAAM_ERR_INVALID_ARGUMENT;
-    const bool is_keyframe = frame_flags & FAAM_FRAME_KEYFRAME;
-
     faam_muxer_track *tr = NULL;
     for (uint32_t t = 0; t < muxer->num_tracks; t++) {
         if (muxer->tracks[t].cfg.track_id == track_id) {
@@ -825,6 +818,11 @@ faam_status faam_muxer_write_frame(faam_muxer *muxer, uint32_t track_id, const u
         }
     }
     if (!tr) return FAAM_ERR_NO_TRACK;
+    /* A USAC frame is a sync sample if it is independent and brings a pre-roll, its first two
+     * bits. Players need one to start at, so the first frame always counts. What the track is may
+     * only be known at the end, so this holds for all audio, and only USAC tracks make use of it. */
+    const bool is_keyframe = tr->cfg.track_type == FAAM_TRACK_VIDEO ? frame_flags & FAAM_FRAME_KEYFRAME :
+        !tr->bitrate_window.samples || frame_buf[0] >> 6 == 3;
     if (cts_offset != 0) {
 #if FAAM_MUXER_VIDEO
         if (tr->cfg.track_type != FAAM_TRACK_VIDEO) return FAAM_ERR_INVALID_ARGUMENT;
@@ -872,7 +870,7 @@ faam_status faam_muxer_write_frame(faam_muxer *muxer, uint32_t track_id, const u
         muxer->fi_off[i] = muxer->frag_bytes;
         muxer->fi_dur[i] = duration_ticks;
         if (muxer->fi_cts) muxer->fi_cts[i] = cts_offset;
-        muxer->fi_flags[i] = tr->cfg.track_type == FAAM_TRACK_VIDEO ? is_keyframe : 1;
+        muxer->fi_flags[i] = is_keyframe || (tr->cfg.track_type == FAAM_TRACK_AUDIO && !is_usac(tr));
         muxer->fi_track[i] = (uint8_t)(tr - muxer->tracks);
         muxer->frag_bytes += out_bytes;
     } else
@@ -927,10 +925,9 @@ faam_status faam_muxer_write_frame(faam_muxer *muxer, uint32_t track_id, const u
 #endif
     tr->sample_count++;
 
-#if FAAM_MUXER_VIDEO
-    if (is_keyframe && tr->cfg.track_type == FAAM_TRACK_VIDEO) {
+    if (is_keyframe) {
         if (tr->stss_count >= tr->stss_capacity) {
-            uint32_t new_cap = tr->stss_capacity * 2;
+            uint32_t new_cap = tr->stss_capacity ? tr->stss_capacity * 2 : 16;
             uint32_t *tmp = (uint32_t *)faam_grow_memory(tr->stss_entries, (size_t)tr->stss_count * sizeof(*tr->stss_entries), new_cap * sizeof(uint32_t));
             if (!tmp) return muxer->error = FAAM_ERR_NO_MEMORY;
             tr->stss_entries = tmp;
@@ -938,9 +935,6 @@ faam_status faam_muxer_write_frame(faam_muxer *muxer, uint32_t track_id, const u
         }
         tr->stss_entries[tr->stss_count++] = tr->sample_count; /* 1-based index */
     }
-#else
-    (void)is_keyframe;
-#endif
 
     if (tr->stts_count > 0 && tr->stts_entries[tr->stts_count - 1].delta == duration_ticks) {
         tr->stts_entries[tr->stts_count - 1].count++;
@@ -1226,8 +1220,8 @@ static void write_moov(faam_muxer *m, bool frag)
         }
         end_atom(m, stts);
 
-#if FAAM_MUXER_VIDEO
-        if (tr->stss_count > 0) {
+        /* Without stss every sample is a sync sample, which is right for other audio. */
+        if (tr->stss_count > 0 && (tr->cfg.track_type == FAAM_TRACK_VIDEO || is_usac(tr))) {
             uint64_t stss = start_atom(m, "stss");
             put_u32(m, 0); put_u32(m, tr->stss_count);
             for (uint32_t i = 0; i < tr->stss_count; i++) {
@@ -1235,6 +1229,7 @@ static void write_moov(faam_muxer *m, bool frag)
             }
             end_atom(m, stss);
         }
+#if FAAM_MUXER_VIDEO
         if (tr->ctts_entries) {
             uint64_t ctts = start_atom(m, "ctts");
             put_u32(m, tr->cts_negative ? 1U << 24 : 0); put_u32(m, tr->ctts_count);

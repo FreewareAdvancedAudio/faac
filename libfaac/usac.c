@@ -869,7 +869,8 @@ static void put_pair_info(UsacEncoder *u, BitStream *bs, const CoderInfo *coder,
     }
 }
 
-/* The first access unit repeats the configuration, with no frames to roll. */
+/* Repeats the configuration, with no frames to roll. MP4 may list only access units with
+ * this as sync samples, which are all that most players seek to. */
 static void put_preroll(const UsacEncoder *u, BitStream *bs)
 {
     int configBytes = (u->configBits + 7) / 8;
@@ -877,8 +878,9 @@ static void put_preroll(const UsacEncoder *u, BitStream *bs)
     int bits = 4 + (configBytes >= 15 ? 4 : 0) + (longest ? 8 : 0) + configBytes * 8 + 4;
     int bytes = (bits + 7) / 8;
 
-    PutBit(bs, u->frame == 0, 1);
-    if (u->frame)
+    bool present = u->frame % USAC_CONFIG_PERIOD == 0;
+    PutBit(bs, present, 1);
+    if (!present)
         return;
     PutBit(bs, 0, 1);
     PutBit(bs, (uint32_t)bytes, 8);
