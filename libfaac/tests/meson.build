@@ -29,6 +29,15 @@ if is_variable('libfaac_static')
                 c_args: common_args['c_args'] + ['-DFAAC_STATIC'],
                 link_with: libfaac_static,
                 dependencies: [libm]))
+
+        if get_option('max-channels') >= 2
+            test('test_unit_faac_sbr_stereo',
+                executable('test_faac_sbr_stereo', 'test_faac_sbr_stereo.c',
+                    include_directories: ['..', '../..', '../../include', '../../common'],
+                    c_args: common_args['c_args'] + ['-DFAAC_STATIC'],
+                    link_with: libfaac_static,
+                    dependencies: [libm]))
+        endif
     endif
 
     if encoder_usac

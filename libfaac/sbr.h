@@ -115,6 +115,9 @@ struct BitStream;
  * it the core needs the bandwidth: a patch that low is audibly worse than a
  * starved core. The _RICH inverse filtering is gated on the same rate. */
 #define SBR_RICH_BPS                    20000u
+/* From this per-channel rate the core of HE-AAC codes 8 to 11.6 kHz better
+ * than SBR, so the crossover is at SBR_START_FREQ_DEFAULT. */
+#define SBR_HIGH_XOVER_BPS              56000u
 #define SBR_START_FREQ_DEFAULT          15
 #define SBR_START_FREQ_RICH             12
 /* USAC frames carry several envelopes at every rate, enough for SBR to start

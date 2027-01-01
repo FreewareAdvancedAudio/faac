@@ -187,8 +187,10 @@ void SbrUpdate(SBRInfo *sbr, unsigned long bitRate)
     /* A crossover near the core ceiling (~11.6 kHz) maximizes MOS while the
      * core is bit-starved: parametric reconstruction below 10 kHz is audible
      * and generally inferior to that core. A rich core can afford SBR from
-     * about 8 kHz (SBR_RICH_BPS). */
-    sbr->bs_start_freq = sbr->rich ? SBR_START_FREQ_RICH : SBR_START_FREQ_DEFAULT;
+     * about 8 kHz (SBR_RICH_BPS), until it has the bits to code that region
+     * better than SBR does (SBR_HIGH_XOVER_BPS). */
+    sbr->bs_start_freq = (sbr->rich && (SbrIsUsac(sbr) || rate_per_ch < SBR_HIGH_XOVER_BPS))
+                         ? SBR_START_FREQ_RICH : SBR_START_FREQ_DEFAULT;
     /* In one region a start as low as a starved core's would lose the top. */
     bool twoRegion = sampleRate >= SBR_TWO_REGION_MIN_RATE && sampleRate <= SBR_TWO_REGION_MAX_RATE;
 #if FAAC_ENCODER_USAC
