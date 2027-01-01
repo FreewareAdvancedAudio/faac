@@ -578,14 +578,14 @@ static void test_fragmented_av(void)
     CHECK(faam_muxer_get_info(m, V_TRACK, &info) == FAAM_OK && info.frame_count == 150);
     faam_muxer_close(&m);
 
-    /* Layout: ftyp, moov, then moof+mdat pairs with the filler between them. */
+    /* Layout: ftyp, moov, then moof+mdat pairs, each behind its filler. VLC plays nothing if
+     * the filler is between them. */
     top_box box[512];
     unsigned n = scan_top(&f, box, 512), fragments = 0;
     CHECK(n > 8 && !strcmp(box[0].type, "ftyp") && !strcmp(box[1].type, "moov"));
     for (unsigned i = 2; i < n; i++) {
         if (strcmp(box[i].type, "moof")) continue;
-        CHECK(!strcmp(box[i + 1].type, "free") && !strcmp(box[i + 2].type, "mdat"));
-        CHECK(box[i].pos + box[i].size + box[i + 1].size == box[i + 2].pos);
+        CHECK(!strcmp(box[i - 1].type, "free") && !strcmp(box[i + 1].type, "mdat"));
         fragments++;
     }
     CHECK(fragments == 5);   /* cut at the keyframes of frames 30, 60, 90 and 120, then finalize */
@@ -625,20 +625,23 @@ static void test_fragmented_av(void)
         check_prefix_of(&want, &part);
     }
 
-    /* A crash right after the moof landed leaves that fragment's mdat size at 0. */
-    for (unsigned i = 2; i < n; i++) {
-        if (strcmp(box[i].type, "mdat") || i == n - 1) continue;
+    /* A crash before the filler shrinks leaves the moof inside it, whether or not the mdat has
+     * its size yet. */
+    for (unsigned sized = 0; sized < 2; sized++) {
+        const top_box *filler = &box[5], *mdat = &box[7];
+        CHECK(!strcmp(filler->type, "free") && !strcmp(mdat->type, "mdat"));
         memfile cut = f;
-        cut.len = (size_t)(box[i].pos + box[i].size);
-        unsigned expect = frames_complete(&f, &got, cut.len, 0);
-        uint8_t saved[4];
-        memcpy(saved, cut.buf + box[i].pos, 4);
-        memset(cut.buf + box[i].pos, 0, 4);
+        cut.len = (size_t)(mdat->pos + mdat->size);
+        uint8_t saved[2][4];
+        memcpy(saved[0], cut.buf + filler->pos, 4);
+        memcpy(saved[1], cut.buf + mdat->pos, 4);
+        test_write_be32(cut.buf + filler->pos, (uint32_t)(mdat->pos - filler->pos));
+        if (!sized) memset(cut.buf + mdat->pos, 0, 4);
         frame_list part;
         demux_all(&cut, &part);
-        memcpy(cut.buf + box[i].pos, saved, 4);
-        CHECK(part.n == expect);
-        break;
+        memcpy(cut.buf + filler->pos, saved[0], 4);
+        memcpy(cut.buf + mdat->pos, saved[1], 4);
+        CHECK(part.n > 0 && part.n == frames_complete(&f, &got, filler->pos, 0));
     }
 
     free(f.buf);
