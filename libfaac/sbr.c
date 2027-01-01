@@ -149,7 +149,7 @@ int build_freq_table(SBRInfo *sbr)
     return n_master;
 }
 
-SBRInfo *SbrInit(int channels, int sampleRate, unsigned long bitRate, bool usac)
+SBRInfo *SbrInit(int channels, int sampleRate, unsigned long bitRate, bool rateLimited, bool usac)
 {
     size_t size = sizeof(SBRInfo) + channels * sizeof(SBRChannel);
     SBRInfo *sbr = (SBRInfo *)AllocMemory(size);
@@ -172,6 +172,7 @@ SBRInfo *SbrInit(int channels, int sampleRate, unsigned long bitRate, bool usac)
 #else
     (void)usac;
 #endif
+    sbr->rateLimited = rateLimited;
     SbrUpdate(sbr, bitRate);
     return sbr;
 }
@@ -189,8 +190,9 @@ void SbrUpdate(SBRInfo *sbr, unsigned long bitRate)
      * core is bit-starved: parametric reconstruction below 10 kHz is audible
      * and generally inferior to that core. A rich core can afford SBR from
      * about 8 kHz (SBR_RICH_BPS), until it has the bits to code that region
-     * better than SBR does (SBR_HIGH_XOVER_BPS). */
-    sbr->bs_start_freq = (sbr->rich && (SbrIsUsac(sbr) || rate_per_ch < SBR_HIGH_XOVER_BPS))
+     * better than SBR does (SBR_HIGH_XOVER_BPS). In VBR a wider core only
+     * spends more bits. */
+    sbr->bs_start_freq = (sbr->rich && (SbrIsUsac(sbr) || !sbr->rateLimited || rate_per_ch < SBR_HIGH_XOVER_BPS))
                          ? SBR_START_FREQ_RICH : SBR_START_FREQ_DEFAULT;
     /* In one region a start as low as a starved core's would lose the top. */
     bool twoRegion = sampleRate >= SBR_TWO_REGION_MIN_RATE && sampleRate <= SBR_TWO_REGION_MAX_RATE;
@@ -329,7 +331,7 @@ unsigned int SbrContextGetXOverBandwidth(SBRContext *sbrCtx)
 
 int SbrContextUpdateConfig(SBRContext *sCtx, int channels, unsigned long bitrate, int aacObjectType, int rateLimited, bool usac)
 {
-    sCtx->sbrInfo = SbrInit(channels, sCtx->fullSampleRate, bitrate, usac);
+    sCtx->sbrInfo = SbrInit(channels, sCtx->fullSampleRate, bitrate, rateLimited, usac);
     if (!sCtx->sbrInfo) return 0;
     for (int i = 0; i < SBR_FRAME_FIFO; i++)
         sbr_note_layout(sCtx->sbrInfo, sCtx->frameFIFO[i]);

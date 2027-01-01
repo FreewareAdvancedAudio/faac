@@ -23,7 +23,8 @@
 
 enum { FRAME = 2 * FRAME_LEN };
 
-static faac_encoder *open_stereo_cbr(enum faac_object_type obj, uint32_t bitrate)
+/* CBR, or VBR at a high quality if bitrate is 0 */
+static faac_encoder *open_stereo(enum faac_object_type obj, uint32_t bitrate)
 {
     faac_params par;
     faac_encoder *enc = NULL;
@@ -32,8 +33,9 @@ static faac_encoder *open_stereo_cbr(enum faac_object_type obj, uint32_t bitrate
     par.sample_rate = 48000;
     par.channels = 2;
     par.object_type = obj;
-    par.rate_control = FAAC_RC_CBR;
+    par.rate_control = bitrate ? FAAC_RC_CBR : FAAC_RC_VBR;
     par.bit_rate = bitrate;
+    par.quality = bitrate ? 0 : 300;
     par.stream_format = FAAC_STREAM_RAW;
     par.input_format = FAAC_INPUT_16BIT;
     FT_REQUIRE(faac_encoder_open(&par, &enc) == FAAC_OK);
@@ -43,7 +45,7 @@ static faac_encoder *open_stereo_cbr(enum faac_object_type obj, uint32_t bitrate
 static void check_config(enum faac_object_type obj, uint32_t bitrate,
                          int want_start_freq, bool want_cpl_guard)
 {
-    faac_encoder *enc = open_stereo_cbr(obj, bitrate);
+    faac_encoder *enc = open_stereo(obj, bitrate);
     const SBRContext *ctx = ((faacEncStruct *)enc)->sbrContext;
     FT_REQUIRE(ctx != NULL);
     const SBRInfo *sbr = ctx->sbrInfo;
@@ -62,6 +64,7 @@ static void test_crossover_and_guard_thresholds(void)
     check_config(FAAC_OBJ_HE_AAC_V1, 64000,  SBR_START_FREQ_RICH,    true);
     check_config(FAAC_OBJ_HE_AAC_V1, 96000,  SBR_START_FREQ_RICH,    true);
     check_config(FAAC_OBJ_HE_AAC_V1, 128000, SBR_START_FREQ_DEFAULT, true);
+    check_config(FAAC_OBJ_HE_AAC_V1, 0,      SBR_START_FREQ_RICH,    true);
 #if FAAC_ENCODER_USAC
     check_config(FAAC_OBJ_XHE_AAC, 48000, -1, false);
     check_config(FAAC_OBJ_XHE_AAC, 64000, -1, true);
@@ -72,7 +75,7 @@ static int encode_coupled_state(enum faac_object_type obj, uint32_t bitrate, int
 {
     static uint8_t out[8192];
     static int16_t pcm[FRAME * 2];
-    faac_encoder *enc = open_stereo_cbr(obj, bitrate);
+    faac_encoder *enc = open_stereo(obj, bitrate);
     const SBRInfo *sbr = ((faacEncStruct *)enc)->sbrContext->sbrInfo;
     uint32_t rng = 0x12345678u, got = 0;
     int last_coupled = -1;

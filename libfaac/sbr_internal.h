@@ -130,6 +130,7 @@ struct SBRInfo {
     bool starved;          /* start lower; read by SbrUpdate */
     bool sparse;           /* start higher; likewise */
 #endif
+    bool rateLimited;      /* ABR or CBR */
     bool rich;             /* core has bits to spare: selects the SBR_*_RICH settings */
     bool cplGuard;         /* do not couple a widely panned pair (SBR_CPL_GUARD_BPS) */
 
@@ -168,7 +169,7 @@ struct SBRContext {
     unsigned char frameData[];
 };
 
-SBRInfo *SbrInit(int channels, int sampleRate, unsigned long bitRate, bool usac);
+SBRInfo *SbrInit(int channels, int sampleRate, unsigned long bitRate, bool rateLimited, bool usac);
 /* Recompute the bitrate-dependent band config without reallocating; lets
  * SetConfiguration adjust an existing handle. */
 void SbrUpdate(SBRInfo *sbr, unsigned long bitRate);
