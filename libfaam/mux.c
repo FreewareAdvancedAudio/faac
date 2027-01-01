@@ -717,7 +717,7 @@ static void write_moof(faam_muxer *m, uint32_t moof_bytes)
             put_u32(m, trun_size(m, s, e, &cts, &negative)); put_data(m, "trun", 4);
             put_u32(m, (negative ? 1U << 24 : 0) | TRUN_FLAGS | (cts ? TRUN_CTS : 0));
             put_u32(m, e - s);
-            put_u32(m, m->frag_reserve + 8 + m->fi_off[s]); /* from the moof start to this run */
+            put_u32(m, moof_bytes + 8 + m->fi_off[s]); /* from the moof start to this run */
             for (uint32_t i = s; i < e; i++) {
                 put_u32(m, m->fi_dur[i]);
                 put_u32(m, (i + 1 < m->frag_count ? m->fi_off[i + 1] : m->frag_bytes) - m->fi_off[i]);
@@ -765,22 +765,22 @@ static void open_fragment(faam_muxer *m)
     for (uint32_t t = 0; t < m->num_tracks; t++) m->tracks[t].frag_dts0 = m->tracks[t].bitrate_window.samples;
 }
 
-/* Completes the open fragment in the order that keeps earlier ones intact: moof
- * and filler into the reserved space, then the mdat size, then back to the end. */
+/* Puts the moof at the end of the reserved space, as VLC wants the mdat right behind it. The
+ * filler ahead shrinks last: until then it hides a moof cut short. */
 static void close_fragment(faam_muxer *m)
 {
     if (!m->frag_open || !m->frag_count) return;
     uint32_t moof = 24;
     for (uint32_t t = 0; t < m->num_tracks; t++) moof += traf_size(m, t);
-    uint64_t mdat_pos = m->frag_moof_pos + m->frag_reserve;
-    uint64_t end = mdat_pos + 8 + m->frag_bytes;
-    if (!m->io.seek(m->io.user_data, m->frag_moof_pos)) { m->error = FAAM_ERR_IO_WRITE; return; }
+    uint32_t filler = m->frag_reserve - moof;
+    uint64_t end = m->frag_moof_pos + m->frag_reserve + 8 + m->frag_bytes;
+    if (!m->io.seek(m->io.user_data, m->frag_moof_pos + filler)) { m->error = FAAM_ERR_IO_WRITE; return; }
     write_moof(m, moof);
-    put_u32(m, m->frag_reserve - moof); put_data(m, "free", 4);
+    put_u32(m, m->frag_bytes + 8);
     flush_staging(m);
     if (m->error) return;
-    if (!m->io.seek(m->io.user_data, mdat_pos)) { m->error = FAAM_ERR_IO_WRITE; return; }
-    put_u32(m, m->frag_bytes + 8);
+    if (!m->io.seek(m->io.user_data, m->frag_moof_pos)) { m->error = FAAM_ERR_IO_WRITE; return; }
+    put_u32(m, filler);
     flush_staging(m);
     if (m->error) return;
     if (!m->io.seek(m->io.user_data, end)) { m->error = FAAM_ERR_IO_WRITE; return; }
