@@ -162,27 +162,14 @@ static inline void apply_ms_full(float * restrict sl0, float * restrict sr0,
 static inline void apply_is(float * restrict sl0, float * restrict sr0,
                             int start, int len, int wstart, int wend, int in_phase, float vfix)
 {
-    int win, i;
-    if (in_phase) {
-        for (win = wstart; win < wend; win++) {
-            float * restrict sl = sl0 + win * BLOCK_LEN_SHORT + start;
-            float * restrict sr = sr0 + win * BLOCK_LEN_SHORT + start;
-            for (i = 0; i < len; i += 4) {
-                for (int k = i; k < i + 4; k++) {
-                    sl[k] = (sl[k] + sr[k]) * vfix;
-                    sr[k] = 0.0f;
-                }
-            }
-        }
-    } else {
-        for (win = wstart; win < wend; win++) {
-            float * restrict sl = sl0 + win * BLOCK_LEN_SHORT + start;
-            float * restrict sr = sr0 + win * BLOCK_LEN_SHORT + start;
-            for (i = 0; i < len; i += 4) {
-                for (int k = i; k < i + 4; k++) {
-                    sl[k] = (sl[k] - sr[k]) * vfix;
-                    sr[k] = 0.0f;
-                }
+    float sign = in_phase ? 1.0f : -1.0f;
+    for (int win = wstart; win < wend; win++) {
+        float * restrict sl = sl0 + win * BLOCK_LEN_SHORT + start;
+        float * restrict sr = sr0 + win * BLOCK_LEN_SHORT + start;
+        for (int i = 0; i < len; i += 4) {
+            for (int k = i; k < i + 4; k++) {
+                sl[k] = (sl[k] + sr[k] * sign) * vfix;
+                sr[k] = 0.0f;
             }
         }
     }
