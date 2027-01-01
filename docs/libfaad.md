@@ -594,6 +594,10 @@ bound, resets the PNS sequence, and cannot replay earlier concealed audio. It do
 not drain delayed PCM, generate audio for missing packets, or force
 `FAAD_FRAME_FORMAT_CHANGED`. Reopen for a different stream configuration.
 
+After a flush, AAC-LC and HE-AAC can go on at any frame. xHE-AAC needs one whose first
+bit (`usacIndependencyFlag`) is set; libfaam reports the sync samples among these. See
+[Seeking](libfaam.md#seeking).
+
 ## Porting from the legacy NeAACDec* API
 
 The header (`faad3.h`), library (`libfaad3`) and pkg-config module (`faad3`) all

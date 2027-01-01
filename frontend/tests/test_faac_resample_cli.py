@@ -30,6 +30,31 @@ import harness
 
 
 faac, faad = map(os.path.abspath, sys.argv[1:3])
+
+
+def check_sync_samples(path, usac):
+    """xHE-AAC lists the frames that decoding can start at, or Apple's players stall."""
+    with open(path, "rb") as f:
+        mp4 = f.read()
+    def table(name, skip):
+        at = mp4.find(name)
+        if at < 0:
+            return None
+        count = struct.unpack(">I", mp4[at + skip - 4:at + skip])[0]
+        return struct.unpack(">%dI" % count, mp4[at + skip:at + skip + 4 * count])
+    at, = table(b"stco", 12)
+    starts = []
+    for i, size in enumerate(table(b"stsz", 16), 1):
+        if mp4[at] >> 6 == 3: # independent, with a pre-roll
+            starts.append(i)
+        at += size
+    want = tuple(starts) if usac else None
+    if usac and starts != list(range(1, i + 1, 64)):
+        raise SystemExit(f"{path}: decoding can start at {starts} of {i} frames")
+    if table(b"stss", 12) != want:
+        raise SystemExit(f"{path}: sync samples {table(b'stss', 12)}, expected {want}")
+
+
 he_stereo, usac = (arg == "true" for arg in sys.argv[3:5])
 cases = ((64000, 48000), (88200, 44100), (96000, 48000))
 
@@ -94,7 +119,7 @@ with tempfile.TemporaryDirectory() as tmp:
             wav.writeframes(b"".join(
                 struct.pack("<hh", int(12000 * math.sin(2 * math.pi * 440 * i / 48000)),
                             int(9000 * math.sin(2 * math.pi * 660 * i / 48000)))
-                for i in range(48000)
+                for i in range(3 * 48000)
             ))
         for object_type, name, bitrate, output_rate in profiles:
             encoded = os.path.join(tmp, f"{object_type}-{bitrate}.m4a")
@@ -113,6 +138,7 @@ with tempfile.TemporaryDirectory() as tmp:
                 raise SystemExit(f"unexpected resampling report with {object_type} at {bitrate} kbps: {output}")
             if f"Object type: {name}" not in output:
                 raise SystemExit(f"profile changed with {object_type} at {bitrate} kbps: {output}")
+            check_sync_samples(encoded, object_type == "xhe-aac")
             decoded_result = subprocess.run(
                 [faad, "--quiet", "--overwrite", "-o", decoded, encoded],
                 capture_output=True,

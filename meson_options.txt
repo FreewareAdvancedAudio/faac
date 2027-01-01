@@ -52,7 +52,7 @@ option('resampler',
     value: true)
 
 option('muxer-video',
-    description: 'libfaam: H.264/H.265 video tracks (avc1/hvc1 entries, stss, ctts, Annex-B conversion); off leaves an audio-only muxer/demuxer',
+    description: 'libfaam: H.264/H.265 video tracks (avc1/hvc1 entries, ctts, Annex-B conversion); off leaves an audio-only muxer/demuxer',
     type: 'boolean',
     value: true)
 

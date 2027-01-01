@@ -125,6 +125,11 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     cfg.metadata = &meta_entry; cfg.num_metadata = 1;
 
     static const uint8_t asc_sample[2] = { 0x11, 0x90 }; /* 48kHz stereo LC */
+    static const uint8_t asc_usac[4] = { 0xF9, 0x46, 0x43, 0x62 }; /* as far as the muxer looks */
+    bool usac = mode & 16;
+    bool late = (mode & 32) && !cfg.fragment_ms; /* the config may also follow the frames */
+    const uint8_t *asc = usac ? asc_usac : asc_sample;
+    uint32_t asc_len = usac ? sizeof(asc_usac) : sizeof(asc_sample);
 
     faam_track_config trk;
     memset(&trk, 0, sizeof(trk));
@@ -134,8 +139,8 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     trk.timescale = 48000;
     trk.sample_rate = 48000;
     trk.channels = 2;
-    trk.codec_data = asc_sample;
-    trk.codec_data_len = sizeof(asc_sample);
+    trk.codec_data = late ? NULL : asc;
+    trk.codec_data_len = late ? 0 : asc_len;
 
     uint32_t track_id = 0;
     cfg.tracks = &trk;
@@ -205,6 +210,12 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
         if (mi.struct_size < sizeof(mi) || mi.frame_count != written_frames) abort();
     }
 
+    if (late) {
+        faam_muxer_update_params update = { .struct_size = sizeof(update), .flags = FAAM_UPDATE_CODEC_DATA,
+            .track_id = track_id, .codec_data = asc, .codec_data_len = asc_len };
+        if (faam_muxer_update(m, &update) != FAAM_OK) abort();
+    }
+
     if (faam_muxer_finalize(m) != FAAM_OK) {
         faam_muxer_close(&m);
         free(ms.buf);
@@ -269,6 +280,9 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
         if (memcmp(read_buf, orig, read_bytes) != 0) {
             abort();
         }
+
+        bool sync = !usac || demuxed_count == 0 || orig[0] >> 6 == 3;
+        if (!!(loc.flags & FAAM_FRAME_KEYFRAME) != sync) abort();
 
         demuxed_count++;
     }

@@ -459,7 +459,6 @@ static void parse_boxes_recursive(const uint8_t *buf, long offset, long end, str
                 tb->num_stts[current_trak_idx] = entries;
                 tb->stts[current_trak_idx] = buf + payload_offset + 8;
             }
-#if FAAM_MUXER_VIDEO
         } else if (box == FAAM_FOURCC('s', 't', 's', 's') && current_trak_idx >= 0 && !tb->stss[current_trak_idx] && payload_offset + 8 <= payload_end) {
             uint32_t entries = read_u32_be(buf + payload_offset + 4);
             if (entries <= (uint64_t)(payload_end - payload_offset - 8) / 4) {
@@ -467,6 +466,7 @@ static void parse_boxes_recursive(const uint8_t *buf, long offset, long end, str
                 tb->stss[current_trak_idx] = buf + payload_offset + 8;
                 tb->has_stss[current_trak_idx] = true;
             }
+#if FAAM_MUXER_VIDEO
         } else if (box == FAAM_FOURCC('c', 't', 't', 's') && current_trak_idx >= 0 && !tb->ctts[current_trak_idx] && payload_offset + 8 <= payload_end) {
             uint32_t entries = read_u32_be(buf + payload_offset + 4);
             if (entries > 0 && entries <= (uint64_t)(payload_end - payload_offset - 8) / 8) {
@@ -744,8 +744,8 @@ static faam_status faam_parse_stream(struct faam_demuxer *d, const uint8_t *buf,
         tr->total_frames = n_samples;
         tr->info.total_frames = n_samples;
 
-#if FAAM_MUXER_VIDEO
         uint32_t sync_idx = 0;
+#if FAAM_MUXER_VIDEO
         uint32_t ctts_entry_idx = 0;
         uint32_t ctts_run_remaining = tb->num_ctts[t] > 0 ? read_u32_be(tb->ctts[t]) : 0;
 #endif
@@ -780,14 +780,12 @@ static faam_status faam_parse_stream(struct faam_demuxer *d, const uint8_t *buf,
 
                     /* Without stss every sample is a sync sample. */
                     bool is_keyframe = true;
-#if FAAM_MUXER_VIDEO
                     if (tb->has_stss[t]) {
                         is_keyframe = false;
                         while (sync_idx < tb->num_stss[t] && read_u32_be(tb->stss[t] + (uint64_t)sync_idx * 4) < sample_idx + 1)
                             sync_idx++;
                         is_keyframe = sync_idx < tb->num_stss[t] && read_u32_be(tb->stss[t] + (uint64_t)sync_idx * 4) == sample_idx + 1;
                     }
-#endif
 
 #if FAAM_MUXER_VIDEO
                     if (tb->ctts[t]) {

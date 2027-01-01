@@ -553,7 +553,7 @@ static void check_frame(Parser *p, const faacEncStruct *h, const uint8_t *data, 
     bits_init(&br, data, len);
     FT_CHECK_INT(get(&br, 1), independent);
     int preroll = get(&br, 1);
-    FT_CHECK_INT(preroll, u->frame == 1);
+    FT_CHECK_INT(preroll, (u->frame - 1) % USAC_CONFIG_PERIOD == 0);
     if (preroll) {
         FT_CHECK_INT(get(&br, 1), 0);
         int bytes = get(&br, 8);

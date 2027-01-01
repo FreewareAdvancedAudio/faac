@@ -602,7 +602,7 @@ FAAMAPI faam_status faam_muxer_update(faam_muxer *muxer, const faam_muxer_update
  * I/P-only video, which then writes no ctts box. Non-zero offsets need the muxer-video
  * build option (FAAM_ERR_NOT_BUILT otherwise) and are invalid on audio tracks. */
 enum faam_frame_flag {
-    FAAM_FRAME_KEYFRAME = 1u << 0, /* Sync sample / IDR; audio frames are all keyframes, the flag is ignored there */
+    FAAM_FRAME_KEYFRAME = 1u << 0, /* Sync sample / IDR; the flag is ignored for audio, where the muxer finds xHE-AAC sync samples itself */
     FAAM_FRAME_FLAG_MAX = 0x7fffffff
 };
 
