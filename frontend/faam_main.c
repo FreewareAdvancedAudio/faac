@@ -348,7 +348,9 @@ enum {
     OPT_TAG_LAST = OPT_LYRICS_FILE
 };
 
-#define FAAM_CLI_TITLE_MAX 256 /* title buffer incl. NUL; longer titles are truncated */
+/* Title buffer incl. NUL. It holds one byte more than libfaam stores, so that libfaam sees that a
+ * title is too long and cuts it on a character boundary. */
+#define FAAM_CLI_TITLE_MAX 257
 #define FAAM_TAG_MAX_REMOVE 32
 #define FAAM_MUX_MAX_TRACKS 8 /* matches faam_muxer_config.tracks[8] in include/faam.h */
 
@@ -2039,6 +2041,9 @@ static int cmd_chapter_import(const char *filepath, const char *chapters_path)
 
     while (fgets(line, sizeof(line), cf)) {
         lineno++;
+        /* The rest of a line longer than the buffer belongs to a title that is cut anyway. */
+        if (strlen(line) == sizeof(line) - 1 && line[sizeof(line) - 2] != '\n')
+            for (int c = getc(cf); c != EOF && c != '\n'; c = getc(cf)) { }
         if (line[0] == '\0' || line[0] == '\n') continue;
 
         if (count >= FAAM_MAX_CHAPTERS) {
