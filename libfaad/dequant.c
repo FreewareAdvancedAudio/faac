@@ -30,7 +30,7 @@ void apply_pns(ICSInfo *ics, float *spec, uint32_t *pns_seed)
                 int nrg = ics->scalefactors[g][sfb];
                 if (nrg < -120) nrg = -120;
                 if (nrg > 120) nrg = 120;
-                float scale = powf(2.0f, 0.25f * (float)nrg);
+                float scale = exp2_q4(nrg);
 
 #ifndef FAAD_DISABLE_DAB
                 int short_len = (ics->frame_len_long == 960) ? 120 : 128;

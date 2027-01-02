@@ -198,7 +198,24 @@ static inline uint32_t bits_show_fast(BitReader *bs, uint32_t nbits)
     }
     return bits_show(bs, nbits);
 }
-void bits_skip(BitReader *bs, uint32_t nbits);
+void bits_skip_slow(BitReader *bs, uint32_t nbits);
+
+/* Every codeword is skipped: while the skip stays inside the buffer, do it
+ * in 32 bits. The 64-bit multiply and compare of bits_skip_slow() take a
+ * library call or several instructions on a 32-bit CPU. */
+static inline void bits_skip(BitReader *bs, uint32_t nbits)
+{
+    if (nbits <= 32) {
+        uint32_t bit = bs->bit_pos + nbits;
+        uint32_t byte = bs->byte_pos + (bit >> 3);
+        if (byte < bs->len) {
+            bs->byte_pos = byte;
+            bs->bit_pos = bit & 7;
+            return;
+        }
+    }
+    bits_skip_slow(bs, nbits);
+}
 void bits_byte_align(BitReader *bs);
 uint32_t bits_get_consumed(BitReader *bs);
 
@@ -825,6 +842,7 @@ bool faad_folded(const struct faad_decoder *dec);
 #define FAAD_SBR_CORE_DELAY 481u
 void setup_sfb_offsets(ICSInfo *ics, uint32_t sample_rate);
 float intensity_scale(int position); /* 2^(-position/4) */
+float exp2_q4(int q); /* 2^(q/4) */
 faad_status decode_scale_factor_data(BitReader *bs, ICSInfo *ics, uint32_t sample_rate);
 /* A scalefactor codeword as the difference it stands for, -60..60. */
 int decode_sf_delta(BitReader *bs);

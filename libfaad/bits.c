@@ -73,7 +73,7 @@ uint32_t bits_show(BitReader *bs, uint32_t nbits)
     return bits_get(&tmp, nbits);
 }
 
-void bits_skip(BitReader *bs, uint32_t nbits)
+void bits_skip_slow(BitReader *bs, uint32_t nbits)
 {
     uint64_t total_bits = (uint64_t)bs->byte_pos * 8 + bs->bit_pos + nbits;
     if (total_bits > (uint64_t)bs->len * 8) bs->overread = true;
