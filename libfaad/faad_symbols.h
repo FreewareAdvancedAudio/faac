@@ -28,6 +28,7 @@
 #define bits_init faad_bits_init
 #define bits_show faad_bits_show
 #define bits_skip faad_bits_skip
+#define bits_skip_slow faad_bits_skip_slow
 #define coupling_spectrum faad_coupling_spectrum
 #define coupling_pcm faad_coupling_pcm
 #define imdct_window faad_imdct_window
@@ -74,6 +75,7 @@
 #define sbr_huff_decode faad_sbr_huff_decode
 #define sbr_noise_table faad_sbr_noise_table
 #define intensity_scale faad_intensity_scale
+#define exp2_q4 faad_exp2_q4
 #define sbr_predict_energies faad_sbr_predict_energies
 #define sbr_predict_levels faad_sbr_predict_levels
 #define sbr_predict_read faad_sbr_predict_read
