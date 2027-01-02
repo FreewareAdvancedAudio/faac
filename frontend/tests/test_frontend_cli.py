@@ -1349,6 +1349,20 @@ def run_info_and_chapters(t, d, have_video):
         check(r.returncode == 1 and sha(os.path.join(d, "frac.m4a")) == before,
               "malformed chapter import is rejected without changing the input")
 
+    # dump lists the boxes inside a sample entry
+    for name, entry, child in [("lc_faam.m4a", "mp4a", "esds")] + ([("vid.mp4", "avc1", "avcC")] if have_video else []):
+        out = t.faam_run(["dump", name], d).stdout.decode()
+        check(re.search(rf"^( *)\[{entry}\] .*\r?\n\1  \[{child}\] ", out, re.M), f"dump lists the {child} of {name}:\n" + out)
+    # and a last box of size 0, which runs to the end of the file
+    r = t.faam_run(["-i", "lc.aac", "-o", "open_mdat.m4a", "--faststart"], d)
+    buf = bytearray(read(os.path.join(d, "open_mdat.m4a")))
+    start, end = find(buf, ("mdat",))
+    check(r.returncode == 0 and end == len(buf), "--faststart leaves the mdat last")
+    buf[start - 8:start - 4] = bytes(4)
+    open(os.path.join(d, "open_mdat.m4a"), "wb").write(buf)
+    out = t.faam_run(["dump", "open_mdat.m4a"], d).stdout.decode()
+    check(f"[mdat] size={end - start + 8} offset={start - 8}" in out, "dump lists an mdat of size 0:\n" + out)
+
     # info names the real brand and object type
     def info_line(name, prefix):
         out = t.faam_run(["info", name], d).stdout.decode()
