@@ -443,6 +443,27 @@ def run_chapter_cli(t, d, m):
     # tag and chapter import edit in place without --overwrite
     r = t.faam_run(["chapter", "import", "cc64.m4a", "--chapters", "c1.txt"], d)
     check(r.returncode == 0, "chapter import in place needs no --overwrite")
+    # titles are cut at 255 bytes, never inside a character, however long the line is
+    for label, title, want in (("multibyte", "x" + "\u7ae0" * 100, "x" + "\u7ae0" * 84),
+                               ("line longer than the buffer", "a" * 600, "a" * 255),
+                               ("exact fit", "\u7ae0" * 85, "\u7ae0" * 85)):
+        with open(os.path.join(d, "long.txt"), "wb") as f:
+            f.write(f"00:00:00.000\t{title}\n00:00:02.000\tNext\n".encode())
+        shutil_copy(os.path.join(d, "lc_faam.m4a"), os.path.join(d, "long.m4a"))
+        r = t.faam_run(["chapter", "import", "long.m4a", "--chapters", "long.txt"], d)
+        r2 = t.faam_run(["chapter", "export", "long.m4a", "-o", "long_out.txt", "--overwrite"], d)
+        check(r.returncode == 0 and r2.returncode == 0 and
+              read(os.path.join(d, "long_out.txt")).replace(b"\r\n", b"\n") == f"00:00:00.000\t{want}\n00:00:02.000\tNext\n".encode(),
+              f"chapter title cut at 255 bytes: {label} ({r.stderr!r})")
+    # a list saved by a Windows editor: byte order mark, CR LF, empty lines
+    with open(os.path.join(d, "win.txt"), "wb") as f:
+        f.write(b"\xef\xbb\xbf00:00:00.000\tIntro\r\n\r\n00:00:02.500\tNext\r\n\r\n")
+    shutil_copy(os.path.join(d, "lc_faam.m4a"), os.path.join(d, "win.m4a"))
+    r = t.faam_run(["chapter", "import", "win.m4a", "--chapters", "win.txt"], d)
+    r2 = t.faam_run(["chapter", "export", "win.m4a", "-o", "win_out.txt"], d)
+    check(r.returncode == 0 and r2.returncode == 0 and
+          read(os.path.join(d, "win_out.txt")).replace(b"\r\n", b"\n") == b"00:00:00.000\tIntro\n00:00:02.500\tNext\n",
+          f"chapter import reads a list with a byte order mark and empty CR LF lines ({r.stderr!r})")
 
 
 def run_all(t, d):

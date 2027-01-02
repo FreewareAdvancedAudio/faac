@@ -2314,6 +2314,36 @@ static void test_usac_sync_samples(void) {
     }
 }
 
+/* The chapter import tool passes titles one byte longer than this function stores, so that it
+ * sees the overflow and cuts on a character boundary; these cases pin that handoff. */
+static void test_title_cut(void) {
+    char t[260];
+    strcpy(t, "Intro");
+    CHECK(faam_chapter_title_len(t) == 5);
+    memset(t, 'a', 255); t[255] = '\0';
+    CHECK(faam_chapter_title_len(t) == 255);
+    memset(t, 'a', 256); t[256] = '\0';
+    CHECK(faam_chapter_title_len(t) == 255);
+    /* 85 three-byte characters fit exactly in 255 bytes */
+    for (int i = 0; i < 85; i++) { t[3 * i] = 0xe7; t[3 * i + 1] = 0xab; t[3 * i + 2] = 0xa0; }
+    t[255] = '\0';
+    CHECK(faam_chapter_title_len(t) == 255);
+    /* "x" + 85 characters: cut back to the last boundary, 253 bytes */
+    t[0] = 'x';
+    for (int i = 0; i < 85; i++) { t[1 + 3 * i] = 0xe7; t[1 + 3 * i + 1] = 0xab; t[1 + 3 * i + 2] = 0xa0; }
+    t[256] = '\0';
+    CHECK(faam_chapter_title_len(t) == 253);
+    /* The tool's 256-byte cut of "ab" + 85 characters leaves 0xe7 0xab at the end */
+    memcpy(t, "ab", 2);
+    for (int i = 0; i < 84; i++) { t[2 + 3 * i] = 0xe7; t[2 + 3 * i + 1] = 0xab; t[2 + 3 * i + 2] = 0xa0; }
+    t[254] = 0xe7; t[255] = 0xab; t[256] = '\0';
+    CHECK(faam_chapter_title_len(t) == 254);
+    /* A cut landing on an ASCII tail: 85 characters + "ab" stays 255 bytes */
+    for (int i = 0; i < 85; i++) { t[3 * i] = 0xe7; t[3 * i + 1] = 0xab; t[3 * i + 2] = 0xa0; }
+    t[255] = 'a'; t[256] = 'b'; t[257] = '\0';
+    CHECK(faam_chapter_title_len(t) == 255);
+}
+
 int main(void) {
     test_usac_sync_samples();
     test_update_offset_wrap();
@@ -2330,6 +2360,7 @@ int main(void) {
     test_udta_creation();
     test_chapter_counts();
     test_chapter_forms();
+    test_title_cut();
     test_chapter_hostile_input();
     test_truncated_moov_refused();
     test_multitrack_gapless();

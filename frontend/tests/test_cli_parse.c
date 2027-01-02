@@ -128,6 +128,22 @@ static void test_chapter_line(void)
 
     assert(cli_parse_chapter_line("00:00:00.0\tLong title", &start_ms, title, 5));
     assert(strcmp(title, "Long") == 0);
+
+    /* The import tool's 257-byte buffer lets a 256-byte title through untouched, so that libfaam
+     * cuts it on a character boundary; 257 bytes are cut at 256. */
+    char title257[257], big[258], line[300];
+    memset(big, 'a', 256); big[256] = '\0'; /* 256 a's */
+    snprintf(line, sizeof(line), "00:00:00.0\t%s", big);
+    assert(cli_parse_chapter_line(line, &start_ms, title257, sizeof(title257)));
+    assert(strlen(title257) == 256);
+    big[256] = 'a'; big[257] = '\0'; /* 257 a's */
+    snprintf(line, sizeof(line), "00:00:00.0\t%s", big);
+    assert(cli_parse_chapter_line(line, &start_ms, title257, sizeof(title257)));
+    assert(strlen(title257) == 256 && title257[255] == 'a');
+
+    /* Trailing CR LF, as Windows editors write, is stripped from the title */
+    assert(cli_parse_chapter_line("00:00:00.0\tTitle\r\n", &start_ms, title, sizeof(title)));
+    assert(strcmp(title, "Title") == 0);
     assert(!cli_parse_chapter_line(NULL, &start_ms, title, sizeof(title)));
     assert(!cli_parse_chapter_line("00:00:00.0\tTitle", NULL, title, sizeof(title)));
     assert(!cli_parse_chapter_line("00:00:00.0\tTitle", &start_ms, NULL, sizeof(title)));
