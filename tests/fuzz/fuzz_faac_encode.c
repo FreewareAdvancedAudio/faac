@@ -81,7 +81,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     lib.struct_size = sizeof(lib);
     if (faac_get_library_info(&lib) != FAAC_OK || lib.struct_size < sizeof(lib))
         abort();
-    if (lib.flags & ~(FAAC_LIB_SBR | FAAC_LIB_PS | FAAC_LIB_DRC | FAAC_LIB_USAC))
+    if (lib.flags & ~(FAAC_LIB_SBR | FAAC_LIB_PS | FAAC_LIB_DRC | FAAC_LIB_USAC | FAAC_LIB_DRM))
         abort();
 
     /* A truncated struct cannot describe the baseline layout and must be rejected. */
@@ -203,7 +203,15 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
             abort();
         /* AAC-LC ASCs carry the channel count directly, or in a PCE for 8 ch
          * and for the PCE layouts. */
-        if (info.object_type == FAAC_OBJ_LC && info.asc_size) {
+        if (info.stream_format == FAAC_STREAM_DRM) {
+            bool ps = info.object_type == FAAC_OBJ_HE_AAC_V2;
+            bool he = ps || info.object_type == FAAC_OBJ_HE_AAC_V1;
+            unsigned rate = p.sample_rate / (he ? 2 : 1) == 12000 ? 1 : 3;
+            unsigned mode = ps ? 1 : p.channels == 2 ? 2 : 0;
+            if (info.frame_samples != (he ? 1920u : 960u) || asc_len != 2 || asc[1] ||
+                asc[0] != rate + 8 * mode + (he ? 32 : 0))
+                abort();
+        } else if (info.object_type == FAAC_OBJ_LC && info.asc_size) {
             AscInfo ai;
             asc_codec_parse(info.asc, info.asc_size, &ai);
             if (ai.num_channels != p.channels)

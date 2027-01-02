@@ -11,6 +11,11 @@ test('test_unit_faad_dab_dec', test_dab)
 # The tests link the archives directly; on Windows that must not import from a DLL.
 test_static_args = default_lib == 'static' ? ['-DFAAD_STATIC', '-DFAAC_STATIC'] : []
 
+test_drm = executable('test_drm_dec', 'test_drm_dec.c',
+    c_args: faad_c_args + test_static_args,
+    include_directories: ['..', '../..', '../../include', common_inc], link_with: [libfaad])
+test('test_unit_faad_drm', test_drm)
+
 test_faad = executable('test_faad', 'test_faad.c',
     c_args: faad_c_args + test_static_args,
     include_directories: ['..', '../..', '../../include', common_inc],
@@ -206,4 +211,12 @@ if get_option('decoder-usac') and (default_lib == 'static' or default_lib == 'bo
             link_with: [libfaad_static], dependencies: [libm, codec_dep])
         test('test_unit_faad_usac_' + name, test_usac_part, timeout: 60)
     endforeach
+endif
+
+if get_option('encoder') and get_option('decoder-dab')
+    drm_roundtrip = executable('test_drm_roundtrip', 'test_drm_roundtrip.c',
+        c_args: faad_c_args + test_static_args,
+        include_directories: ['..', '../..', '../../include', common_inc],
+        link_with: [libfaad, libfaac], dependencies: [libm])
+    test('test_integration_drm_roundtrip', drm_roundtrip)
 endif

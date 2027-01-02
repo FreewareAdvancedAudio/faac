@@ -17,6 +17,9 @@
 #ifndef HUFF2_H
 #define HUFF2_H
 
+/* High bit of the stored length marks a suffix of the previous pair. */
+#define HUFF_CONTINUATION 0x80000000u
+
 #include "bitstream.h"
 
 /* Huffman Codebooks */
@@ -97,7 +100,7 @@ struct CoderInfo;
 enum { HUFFBOOK_STATES = HCB_ESC + 1 };
 /* from: scratch, a row for each of MAX_SCFAC_BANDS */
 void huffbook(struct CoderInfo *coder, const int *qs, unsigned char (*from)[HUFFBOOK_STATES]);
-int writebooks(struct CoderInfo *coder, BitStream *stream);
+int writebooks(struct CoderInfo *coder, BitStream *stream, int drm);
 int writesf(struct CoderInfo *coder, BitStream *bitStream);
 
 #endif /* HUFF2_H */

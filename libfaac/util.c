@@ -35,8 +35,8 @@ int GetSRIndex(unsigned int sampleRate)
 }
 
 /* Returns the maximum bitrate for that sampling frequency */
-unsigned int MaxBitrate(unsigned long sampleRate)
+unsigned int MaxBitrate(unsigned long sampleRate, unsigned frameSamples)
 {
     /* ISO/IEC 14496-3 maximum frame payload: 6144 bits per channel */
-    return AAC_MAX_BITS_PER_CH * sampleRate / FRAME_LEN;
+    return AAC_MAX_BITS_PER_CH * sampleRate / frameSamples;
 }

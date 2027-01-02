@@ -78,8 +78,12 @@ static unsigned int rate_mode_to_core(enum faac_rate_control mode)
 /* ABR and CBR default to 64 kbit/s for every channel; VBR carries no rate. */
 static uint64_t resolved_bit_rate(const faac_params *p)
 {
-    return p->rate_control == FAAC_RC_VBR ? 0 :
-        (p->bit_rate ? p->bit_rate : (uint64_t)64000u * p->channels);
+    if (p->rate_control == FAAC_RC_VBR) return 0;
+    if (p->bit_rate) return p->bit_rate;
+    /* PS carries both inputs in one core channel. */
+    unsigned channels = p->stream_format == FAAC_STREAM_DRM ?
+        CoreChannels(p->object_type, p->channels) : p->channels;
+    return (uint64_t)64000u * channels;
 }
 
 /* faac_encoder* and faacEncHandle are the same underlying object. */
@@ -105,7 +109,7 @@ FAACAPI faac_status faac_get_library_info(faac_library_info *out_info)
     info.max_channels   = (uint32_t)MAX_CHANNELS;
     info.sbr_decimation = (uint32_t)FAAC_SBR_DECIMATION;
     info.flags          = (FAAC_ENCODER_SBR ? FAAC_LIB_SBR : 0) | (FAAC_ENCODER_PS ? FAAC_LIB_PS : 0) | (FAAC_ENCODER_DRC ? FAAC_LIB_DRC : 0)
-                        | (FAAC_ENCODER_USAC ? FAAC_LIB_USAC : 0);
+                        | FAAC_LIB_DRM | (FAAC_ENCODER_USAC ? FAAC_LIB_USAC : 0);
 
     /* Write at most the caller's struct_size so a newer library cannot overrun
      * an older, smaller faac_library_info; report the byte count actually set. */
@@ -213,6 +217,15 @@ static faac_status validate_params(const faac_params *p, uint64_t *bit_rate_per_
         return FAAC_ERR_UNSUPPORTED;
     }
     switch (p->stream_format) {
+        case FAAC_STREAM_DRM:
+            /* At 48 kHz PCM, LC uses a Mode E core and SBR uses a 24 kHz core. */
+            if (p->sample_rate != 24000 && p->sample_rate != 48000 &&
+                (p->sample_rate != 12000 || IsSBR(p->object_type)))
+                return FAAC_ERR_UNSUPPORTED;
+            if (p->channels > 2 || p->short_control == FAAC_SHORTCTL_NOLONG ||
+                p->drc_profile != FAAC_DRC_OFF)
+                return FAAC_ERR_UNSUPPORTED;
+            break;
         case FAAC_STREAM_RAW: case FAAC_STREAM_ADTS: case FAAC_STREAM_ADTS_MPEG2: break;
         default: return FAAC_ERR_INVALID_ARGUMENT;
     }
@@ -261,7 +274,11 @@ static faac_status validate_params(const faac_params *p, uint64_t *bit_rate_per_
     case FAAC_RC_CBR:
         if (p->quality || !*bit_rate_per_channel)
             return FAAC_ERR_INVALID_ARGUMENT;
-        if (*bit_rate_per_channel > MaxBitrate(p->sample_rate))
+        if (p->stream_format == FAAC_STREAM_DRM) {
+            unsigned core = IsSBR(p->object_type) ? p->sample_rate / 2 : p->sample_rate;
+            if (CoreBitrate(p->object_type, *bit_rate_per_channel) > MaxBitrate(core, 960))
+                return FAAC_ERR_INVALID_ARGUMENT;
+        } else if (*bit_rate_per_channel > MaxBitrate(p->sample_rate, FRAME_LEN))
             return FAAC_ERR_INVALID_ARGUMENT;
         break;
     default:
@@ -335,10 +352,16 @@ FAACAPI faac_status faac_encoder_open(const faac_params *caller, faac_encoder **
     cfg->bitRate       = (unsigned long)bit_rate_per_channel;
     cfg->bandWidth     = config->bandwidth;
     cfg->quantqual     = config->quality;
-    cfg->outputFormat  = config->stream_format == FAAC_STREAM_RAW ? RAW_STREAM : ADTS_STREAM;
+    h->drm = config->stream_format == FAAC_STREAM_DRM;
+    cfg->outputFormat  = h->drm || config->stream_format == FAAC_STREAM_RAW ? RAW_STREAM : ADTS_STREAM;
     cfg->inputFormat   = (unsigned int)config->input_format;
     cfg->shortctl      = (int)config->short_control;
     cfg->usePns        = (config->flags & FAAC_FLAG_PNS) ? 1 : 0;
+    if (h->drm) {
+        if (cfg->aacObjectType == AUTO) cfg->aacObjectType = LOW;
+        cfg->shortctl = SHORTCTL_NOSHORT;
+        cfg->usePns = 0;
+    }
     cfg->maxBitRate    = config->peak_bit_rate;
     cfg->rateControl   = rate_mode_to_core(config->rate_control);
 #if FAAC_DRC_GAINS
@@ -435,7 +458,7 @@ FAACAPI faac_status faac_encoder_close(faac_encoder **encoder)
  * rate, plus the half-band downsampler's FIR group delay, plus the one sample
  * the input FIFO is primed with to make the count even. The SBR decoder's QMF
  * delay is excluded from priming; decoders add it themselves when trimming.
- * PS adds one 256-sample hop of spectral-carrier overlap. */
+ * PS adds carrier overlap and, for DRM, half a hop of buffering. */
 static uint32_t faacEncoderDelay(const faacEncStruct *h)
 {
 #if FAAC_ENCODER_USAC
@@ -446,10 +469,10 @@ static uint32_t faacEncoderDelay(const faacEncStruct *h)
             + (IsPS(h->config.aacObjectType) ? 256 : 0);
 #endif
     if (IsPS(h->config.aacObjectType))
-        return 2 * FRAME_LEN + RESAMPLE_FILTER_LEN / 2 + 1 + 256;
+        return faacFrameSamples(h) + RESAMPLE_FILTER_LEN / 2 + 1 + PsCarrierDelay(h->drm);
     switch (h->config.aacObjectType) {
-        case LOW:   return FRAME_LEN;
-        case HE_V1: return 2 * FRAME_LEN + RESAMPLE_FILTER_LEN / 2 + 1;
+        case LOW:   return faacFrameSamples(h);
+        case HE_V1: return faacFrameSamples(h) + RESAMPLE_FILTER_LEN / 2 + 1;
     }
     assert(0 && "faacEncoderDelay: unhandled aacObjectType");
     return FRAME_LEN;
@@ -488,9 +511,10 @@ FAACAPI faac_status faac_encoder_get_info(const faac_encoder *encoder, faac_enco
     info.bit_rate         = (uint32_t)((uint64_t)h->config.bitRate * h->numChannels);
     info.bandwidth        = (uint32_t)h->config.bandWidth;
     info.quality        = (uint32_t)h->config.quantqual;
-    info.stream_format    = h->config.outputFormat == RAW_STREAM ? FAAC_STREAM_RAW :
+    info.stream_format    = h->drm ? FAAC_STREAM_DRM : h->config.outputFormat == RAW_STREAM ? FAAC_STREAM_RAW :
         h->config.mpegVersion == MPEG2 ? FAAC_STREAM_ADTS_MPEG2 : FAAC_STREAM_ADTS;
     info.encoder_delay    = faacEncoderDelay(h);
+    info.drm_sbr_bits     = h->drm ? (uint32_t)h->rc.sbrBits : 0;
 #if FAAC_DRC_GAINS
     info.drc_profile      = (enum faac_drc_profile)h->config.drcProfile;
     info.drc_ref_level    = h->config.drcRefLevel;

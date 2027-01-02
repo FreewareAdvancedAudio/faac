@@ -10,6 +10,59 @@ FAAC is an LGPL-licensed, dependency-free AAC encoder and decoder suite with a r
 - **Embedded-ready:** No external dependencies; compile-time feature gating keeps binaries small.
 - **Libraries:** `libfaac` (encoder), `libfaad` (decoder), `libfaar` (resampler), `libfaam` (MP4 muxer/demuxer).
 
+## Digital Radio Mondiale (DRM) AAC
+
+The library APIs operate on one audio frame at a time. The application handles
+the DRM superframe, frame borders, text and unequal error protection. Each
+codec packet starts with the frame's CRC byte followed by the AAC payload.
+
+* For reception, check `FAAD_LIB_DRM`, set `FAAD_STREAM_DRM` in `faad_config`
+  and pass the two audio parameter bytes of SDC entity type 9 to
+  `faad_decoder_open`. The 960/120 transform requires `decoder-dab=true`.
+  HE-AAC and HE-AAC v2 also require the corresponding SBR and PS features.
+  Query the output format with `faad_decoder_get_info`. A bad core CRC
+  fails decoding. A damaged SBR extension can yield core audio with
+  `FAAD_FRAME_DEGRADED`.
+* For transmission, check `FAAC_LIB_DRM` and set `FAAC_STREAM_DRM` in
+  `faac_params`. Pass the PCM rate in `sample_rate` and choose `object_type`
+  from the table below. `FAAC_OBJ_AUTO` retains LC for DRM. All profiles use
+  a 960-sample core with long windows and no PNS.
+
+| Encoder object type | Input channels | PCM rate (Hz) | Samples per channel per call | SDC core rate (Hz) |
+| --- | --- | --- | --- | --- |
+| `FAAC_OBJ_LC` | 1 or 2 | 12000, 24000 or 48000 | 960 | 12000, 24000 or 48000 |
+| `FAAC_OBJ_HE_AAC_V1` | 1 or 2 | 24000 or 48000 | 1920 | 12000 or 24000 |
+| `FAAC_OBJ_HE_AAC_V2` | 2 | 24000 or 48000 | 1920 | 12000 or 24000 |
+
+Choose the core rate for the transmission mode. Modes A–D use 12 or
+24 kHz. Mode E (DRM+) uses 24 or 48 kHz. A 48 kHz core requires AAC-LC
+without SBR (SDC type 9 rate code `101`). At that rate, assemble ten
+960-sample frames per 200 ms audio superframe. HE-AAC at 48 kHz PCM
+still signals a 24 kHz core.
+
+HE-AAC v1 requires `encoder-sbr` (on by default). For HE-AAC v2, also
+enable `-Dencoder-ps=true`. Pass both interleaved channels for PS. The
+encoder generates a mono core and stereo parameters. Check the return
+value of `faac_encoder_open` and query `faac_encoder_get_info` for frame
+length, priming delay and output buffer size.
+
+`faac_encoder_asc` returns the two SDC type 9 audio bytes, including the
+SBR and PS signalling. Set the service text flag when muxing. The frame
+budget includes the leading core CRC and, for HE-AAC, the second CRC and
+extension packed backwards from the end of the frame. When padding the last
+frame of a superframe, call `faac_encoder_get_info` after encoding and move
+the final `drm_sbr_bits` bits to the new end. The core and SBR can share a
+byte. Insert zero bits between them, preserving both CRCs. Use
+`peak_bit_rate` to budget the whole packet. At very low rates, leave
+room for mandatory side information even on frames with no spectral data.
+Below 40 bytes per frame at the target rate, DRM uses a single SBR envelope.
+PS then uses intensity cues with grouped upper bands and omits the optional
+phase and coherence parameters to leave more room for the audio core.
+
+Run `meson test -C build test_unit_faad_drm test_integration_drm_roundtrip`
+to check independent frame vectors and the enabled profiles at both rates.
+The PS test requires both encoder and decoder PS support.
+
 ## Command-line Tools
 
 - **`faac`**: Encodes WAV/PCM to AAC (ADTS or MP4/M4A) with automatic gapless metadata injection.

@@ -20,6 +20,7 @@
 #include <math.h>
 
 #include "frame.h"
+#include "sfb_tables.h"
 #include "ps.h"
 #include "coder.h"
 #include "channels.h"
@@ -153,6 +154,15 @@ int faacEncGetDecoderSpecificInfo(faacEncHandle hpEncoder, unsigned char *buf)
 
     if (hEncoder == NULL || buf == NULL)
         return -1;
+    if (hEncoder->drm) {
+        unsigned obj = hEncoder->config.aacObjectType;
+        unsigned mode = IsPS(obj) ? 1 : hEncoder->numChannels == 2 ? 2 : 0;
+        /* SDC type 9 signals the resolved core rate, even with SBR. */
+        unsigned rate = hEncoder->sampleRate == 12000 ? 1 : hEncoder->sampleRate == 24000 ? 3 : 5;
+        buf[0] = rate | (mode << 3) | (IsSBR(obj) ? 32 : 0);
+        buf[1] = 0;
+        return 2;
+    }
     if (hEncoder->config.mpegVersion == MPEG2)
         return -2; /* not supported */
 
@@ -244,7 +254,7 @@ int faacEncApplyConfig(faacEncStruct* hEncoder)
 #endif
     }
 
-    if (IsSBR(hEncoder->config.aacObjectType)
+    if (!hEncoder->drm && IsSBR(hEncoder->config.aacObjectType)
         && hEncoder->sampleRate < HE_MIN_SAMPLE_RATE)
         return 0;
 
@@ -283,11 +293,10 @@ int faacEncApplyConfig(faacEncStruct* hEncoder)
                 hEncoder->audioFIFO[channel][buf + i] = samples + i * FRAME_LEN;
         }
 
-    /* MaxBitrate() is already per channel, and its frame is FRAME_LEN samples
-     * at the core rate -- so the clamp has to follow the HE-AAC resolution
-     * above, which halves that rate. Parametric Stereo fits both channels into
-     * the frame of one. */
-    unsigned int maxBitrate = MaxBitrate(hEncoder->sampleRate);
+    /* Clamp at the resolved core rate and transform length. Parametric
+     * Stereo fits both input channels into a single coded channel. */
+    unsigned coreSamples = hEncoder->drm ? 960 : FRAME_LEN;
+    unsigned int maxBitrate = MaxBitrate(hEncoder->sampleRate, coreSamples);
     if (IsPS(config->aacObjectType))
         maxBitrate /= 2;
     if (config->bitRate > maxBitrate)
@@ -378,7 +387,7 @@ int faacEncApplyConfig(faacEncStruct* hEncoder)
         unsigned long sbr_bitrate = hEncoder->config.bitRate ? (hEncoder->config.bitRate * hEncoder->numChannels) : ((unsigned long)hEncoder->config.quantqual * 1280);
         if (!SbrContextUpdateConfig(sCtx, hEncoder->numChannels, sbr_bitrate,
                                     hEncoder->config.aacObjectType, hEncoder->config.bitRate != 0,
-                                    usac))
+                                    usac, hEncoder->drm))
             return -1;
         /* kx * Fs / (2*64): each QMF band is Fs/(2*SBR_QMF_BANDS_64) Hz wide.
          * Matching core bandwidth to the SBR crossover avoids a gap or overlap. */
@@ -415,6 +424,15 @@ int faacEncApplyConfig(faacEncStruct* hEncoder)
               &hEncoder->aacquantCfg,
               hEncoder->sfbOffsetShort,
               hEncoder->sfbOffsetLong);
+    if (hEncoder->drm) {
+        unsigned idx = hEncoder->sampleRateIdx;
+        int n = num_sfbs_960[idx];
+        for (int i = 0; i <= n; ++i)
+            hEncoder->sfbOffsetLong[i] = sfb_offsets_960[idx][i];
+        hEncoder->aacquantCfg.max_cbl = min(n, hEncoder->aacquantCfg.max_cbl);
+        for (unsigned c = 0; c < hEncoder->numChannels; ++c)
+            hEncoder->coderInfo[c].tnsInfo.tnsNumSwbLong = n;
+    }
 
     {
         const int *sfbOffset[2] = { hEncoder->sfbOffsetLong, hEncoder->sfbOffsetShort };
@@ -454,7 +472,8 @@ int faacEncApplyConfig(faacEncStruct* hEncoder)
     RateControlReset(&hEncoder->rc,
                      CoreChannels(hEncoder->config.aacObjectType, hEncoder->numChannels),
                      CoreBitrate(hEncoder->config.aacObjectType, hEncoder->config.bitRate),
-                     hEncoder->sampleRate, hEncoder->config.rateControl == RATE_CBR);
+                     hEncoder->sampleRate, coreSamples,
+                     hEncoder->config.rateControl == RATE_CBR);
 #if FAAC_ENCODER_USAC
     if (hEncoder->usac) {
         /* Its frame sizes swing with every change of block type; the gentler
@@ -771,6 +790,12 @@ static void RestorePassState(faacEncStruct *hEncoder, CoderInfo *coderInfo,
                MAX_SCFAC_BANDS * sizeof(int));
         coderInfo[channel].sfbn = sfbnSnap[channel];
         coderInfo[channel].zeroFrom = zeroFrom;
+        if (hEncoder->drm && !zeroFrom) {
+            /* The last retry has no spectral lines. Its channel headers
+             * need neither empty sections nor a filter for those lines. */
+            coderInfo[channel].sfbn = 0;
+            coderInfo[channel].tnsInfo.tnsDataPresent = 0;
+        }
     }
 }
 
@@ -789,7 +814,7 @@ static int encodeFrame(faacEncStruct *hEncoder, int flushing, unsigned char *out
      * sections; the frequency resolution they buy loses to the bits.
      * PS concentrates the core bits in mono; forcing short windows in VBR
      * loses quality even at the bottom of its reachable bitrate range. */
-    bool shortOnly = IsSBR(hEncoder->config.aacObjectType)
+    bool shortOnly = !hEncoder->drm && IsSBR(hEncoder->config.aacObjectType)
         && (hEncoder->config.bitRate
             ? CoreBitrate(hEncoder->config.aacObjectType, hEncoder->config.bitRate) < HE_SHORT_ONLY_BITRATE
             : !IsPS(hEncoder->config.aacObjectType)
@@ -1131,7 +1156,7 @@ static int encodeFrame(faacEncStruct *hEncoder, int flushing, unsigned char *out
          * sampleRate is the halved core rate, which is what makes FRAME_LEN
          * cover the right span of output samples. */
         unsigned long long userPeakBits = (unsigned long long)hEncoder->config.maxBitRate
-            * FRAME_LEN / hEncoder->sampleRate;
+            * (hEncoder->drm ? 960 : FRAME_LEN) / hEncoder->sampleRate;
         if (userPeakBits < peakBits)
             peakBits = userPeakBits;
     }

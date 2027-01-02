@@ -98,6 +98,10 @@ typedef struct SbrStereo {
     /* Frames the held extension went unused, for turn-off hysteresis. */
     int extIdle;
     int numEnv;
+    /* Alternately hold half a hop of stereo input or mono output. */
+    float pending[2][2 * PS_DRM_HALF_HOP];
+    bool pendingInput;
+    bool iidOnly;
 #endif
 } SbrStereo;
 #endif
@@ -139,6 +143,8 @@ struct SBRInfo {
      * request after analysis: the writer runs once per element and again on
      * every CBR retry, and only access units that are actually written count
      * toward the header period. */
+    bool drm;
+    bool singleEnvelope;
     bool headerDecided;
     bool sendHeaderThisFrame;
 

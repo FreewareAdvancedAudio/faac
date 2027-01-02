@@ -57,6 +57,12 @@ struct BitStream;
 #define SBR_QMF_HIST_LEN     (SBR_QMF_OVL_LEN_64 + SBR_ANALYSIS_DELAY)
 /* The delay of parametric stereo's carrier, which the parameters have to follow. */
 #define PS_CARRIER_DELAY 256
+/* 1920 full-rate DRM samples span seven and a half carrier hops. */
+#define PS_DRM_HALF_HOP 128
+static inline unsigned PsCarrierDelay(bool drm)
+{
+    return PS_CARRIER_DELAY + (drm ? PS_DRM_HALF_HOP : 0);
+}
 /* All encoded envelopes use the high-resolution master band table. */
 #define SBR_FREQ_RES_HIGH     1
 /* Every master band is coded; VARFIX grids mark no transient envelope. */
@@ -178,7 +184,7 @@ void SbrContextEnd(SBRContext *sbrCtx);
 unsigned int SbrContextGetFullRateIdx(SBRContext *sCtx);
 unsigned long SbrContextGetFullRate(SBRContext *sCtx, unsigned long defaultRate);
 unsigned int SbrContextGetXOverBandwidth(SBRContext *sbrCtx);
-int SbrContextUpdateConfig(SBRContext *sCtx, int channels, unsigned long bitrate, int aacObjectType, int rateLimited, bool usac);
+int SbrContextUpdateConfig(SBRContext *sCtx, int channels, unsigned long bitrate, int aacObjectType, int rateLimited, bool usac, bool drm);
 void SbrContextProcessFrame(SBRContext *sCtx, int numChannels, const bool *isLfe, int realPerCh, int flushTick, float *inputFifo[MAX_CHANNELS], float *heHalfRate[MAX_CHANNELS], float *work);
 int SbrContextIsPresent(SBRContext *sCtx);
 void SbrContextResolveRate(SBRContext *sCtx, unsigned long *sampleRate, unsigned int *sampleRateIdx, SR_INFO **srInfo);
@@ -223,7 +229,7 @@ static inline unsigned int SbrContextGetXOverBandwidth(SBRContext *sbrCtx)
 }
 
 static inline int SbrContextUpdateConfig(SBRContext *sCtx, int channels, unsigned long bitrate,
-                                         int aacObjectType, int rateLimited, bool usac)
+                                         int aacObjectType, int rateLimited, bool usac, bool drm)
 {
     (void)usac;
     (void)sCtx;
@@ -231,6 +237,7 @@ static inline int SbrContextUpdateConfig(SBRContext *sCtx, int channels, unsigne
     (void)bitrate;
     (void)aacObjectType;
     (void)rateLimited;
+    (void)drm;
     return 0;
 }
 

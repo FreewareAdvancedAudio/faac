@@ -328,7 +328,14 @@ static void test_spectral_reference(void)
                 left[i] = ref_left[i] = l;
                 right[i] = ref_right[i] = r;
             }
-            PsSpectralDownmix(&actual, left, right, out, N, scratch);
+            /* Alternate a normal frame with the one-hop + seven-hop
+             * split used when a DRM frame completes a pending half hop. */
+            if (frame & 1) {
+                PsSpectralDownmix(&actual, left, right, out, 256, scratch);
+                PsSpectralDownmix(&actual, left + 256, right + 256, out + 256, N - 256, scratch);
+            } else {
+                PsSpectralDownmix(&actual, left, right, out, N, scratch);
+            }
             reference_spectral_downmix(&reference, ref_left, ref_right, expected, N);
             assert(memcmp(left, ref_left, sizeof(left)) == 0);
             assert(memcmp(right, ref_right, sizeof(right)) == 0);
@@ -420,7 +427,7 @@ static void test_carrier_blend(void)
         }
         float *delayed[2] = {ref_left, ref_right};
         PsSpectralDownmix(&reference, ref_left, ref_right, expected, N, scratch);
-        PsMeasureCarrier(&actual, delayed);
+        PsMeasureCarrier(&actual, delayed, N);
         PsSpectralDownmix(&actual.carrier, left, right, left, N, scratch);
         assert(memcmp(right, ref_right, sizeof(right)) == 0);
         memcpy(original, ref_left, sizeof(original));

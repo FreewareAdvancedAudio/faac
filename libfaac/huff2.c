@@ -216,12 +216,12 @@ static void huffcode_write(const int * __restrict qs, int len, int bnum, CoderIn
             if (x0 >= LAV_ESC) {
                 int esc_code = 0;
                 int esc_len = escape(x0, &esc_code);
-                s[datacnt++] = (uint32_t)esc_code | ((uint32_t)esc_len << 24);
+                s[datacnt++] = HUFF_CONTINUATION | (uint32_t)esc_code | ((uint32_t)esc_len << 24);
             }
             if (x1 >= LAV_ESC) {
                 int esc_code = 0;
                 int esc_len = escape(x1, &esc_code);
-                s[datacnt++] = (uint32_t)esc_code | ((uint32_t)esc_len << 24);
+                s[datacnt++] = HUFF_CONTINUATION | (uint32_t)esc_code | ((uint32_t)esc_len << 24);
             }
         }
         break;
@@ -296,7 +296,7 @@ void huffbook(CoderInfo *coder, const int *qs, unsigned char (*from)[HUFFBOOK_ST
 }
 
 /* Encode the section data (codebook indices and run lengths). */
-int writebooks(CoderInfo *coder, BitStream *stream)
+int writebooks(CoderInfo *coder, BitStream *stream, int drm)
 {
     int bits = 0;
     /* Section run field is 3 bits for short windows (max 7 windows/section) and
@@ -313,12 +313,18 @@ int writebooks(CoderInfo *coder, BitStream *stream)
         int end = b + coder->sfbn;
         while (b < end) {
             int book = coder->book[b];
+            if (drm && book == HCB_ESC) {
+                AccumPutBits(&acc, (uint32_t)book, 5);
+                bits += 5;
+                ++b;
+                continue;
+            }
             int run = 0;
             while (b + run < end && coder->book[b + run] == book) run++;
             b += run;
 
-            AccumPutBits(&acc, (uint32_t)book, 4);
-            bits += 4;
+            AccumPutBits(&acc, (uint32_t)book, 4 + drm);
+            bits += 4 + drm;
 
             while (run >= max_run) {
                 AccumPutBits(&acc, (uint32_t)max_run, run_bits);

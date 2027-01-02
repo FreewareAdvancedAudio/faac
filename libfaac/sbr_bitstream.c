@@ -249,7 +249,7 @@ static int put_channels(SBRInfo *sbr, const SbrFrameData *fd, BitStream *bs, int
         if ((dt[ch] = choose_dt(sbr, fd, &env[ch], ch0 + ch, linked, book[ch])) < 0) return -1;
 
     if (!SbrIsUsac(sbr)) PutBit(bs, 0, 1); /* bs_data_extra */
-    if (nch == 2) PutBit(bs, coupled, 1); /* bs_coupling */
+    if (nch == 2 || sbr->drm) PutBit(bs, coupled, 1); /* bs_coupling */
     for (int ch = 0; ch < ngrid; ch++) put_grid(fd, bs);
     for (int ch = 0; ch < nch; ch++) {
         int implied = SbrIsUsac(sbr) && sendHeader; /* the first of each */
@@ -302,7 +302,7 @@ static int put_payload(SBRInfo *sbr, const SbrFrameData *fd, BitStream *bs, int 
                        int sendHeader, int coupled)
 {
     uint32_t start = bs->currentBit;
-    PutBit(bs, SBR_EXT_TYPE_SBR, 4); /* extension_type */
+    if (!sbr->drm) PutBit(bs, SBR_EXT_TYPE_SBR, 4); /* extension_type */
     PutBit(bs, sendHeader, 1);       /* bs_header_flag */
     if (sendHeader) put_header(sbr, bs);
     if (put_channels(sbr, fd, bs, nch, ch0, sendHeader, coupled)) return INT_MAX;
@@ -330,6 +330,12 @@ static int SbrWrite(SBRInfo *sbr, const SbrFrameData *fd, BitStream *bs, int id_
         int write = pass == passes;
         BitStream *out = bs;
 
+        /* DRM has no fill element or extension_type. The caller packs
+         * the exact number of bits backwards from the end of the frame. */
+        if (write && sbr->drm) {
+            if (payloadBits == INT_MAX || (unsigned)payloadBits > bs->size * 8) return -1;
+            return put_payload(sbr, fd, bs, nch, ch0, sendHeader, coupled);
+        }
         if (write) {
             fillBytes = (payloadBits + 7) / 8;
 
