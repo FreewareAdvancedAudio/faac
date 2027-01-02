@@ -1,5 +1,9 @@
 Unreleased
 
+	[ Brian King ]
+	* libfaad decodes a little faster on 32-bit CPUs and on CPUs with a slow
+	  powf, such as the 68040 and 68060, with the same output
+
 	[ Augus ]
 	* Remove unused imports from the tests
 
