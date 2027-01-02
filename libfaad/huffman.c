@@ -35,6 +35,15 @@ float intensity_scale(int position)
     return sf_scale_lut[IS_POS_RANGE - position];
 }
 
+/* The table holds the value that powf(2.0f, 0.25f * q) gives, so a CPU
+ * whose powf is slow, such as one whose FPU has no exp or log, does not
+ * call it for every noise band. */
+float exp2_q4(int q)
+{
+    int i = q + IS_POS_RANGE;
+    return (i >= 0 && i < SF_SCALE_SIZE) ? sf_scale_lut[i] : powf(2.0f, 0.25f * (float)q);
+}
+
 void setup_sfb_offsets(ICSInfo *ics, uint32_t sample_rate)
 {
     memset(ics->sfb_offsets, 0, sizeof(ics->sfb_offsets));
