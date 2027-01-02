@@ -857,6 +857,12 @@ static void dump_atoms(const uint8_t *buf, uint64_t base, size_t offset, size_t 
             size_t sub_off = cur + 8;
             if (memcmp(type, "meta", 4) == 0) sub_off += 4;
             if (memcmp(type, "stsd", 4) == 0) sub_off += 8;
+            /* The boxes of a sample entry follow its fixed fields. */
+            if (memcmp(type, "avc1", 4) == 0 || memcmp(type, "hvc1", 4) == 0) sub_off += 78;
+            if (memcmp(type, "mp4a", 4) == 0 && size >= 36) {
+                uint16_t qt_version = read_u16_be(buf + cur + 16);
+                sub_off += 28 + (qt_version == 1 ? 16 : qt_version == 2 ? 36 : 0);
+            }
             dump_atoms(buf, base, sub_off, cur + size, indent + 1);
         }
 
@@ -922,6 +928,8 @@ static int cmd_dump(int argc, char **argv)
             if (fread(hdr + 8, 1, 8, f) != 8) break;
             size = ((uint64_t)read_u32(hdr + 8) << 32) | read_u32(hdr + 12);
             header = 16;
+        } else if (size == 0) {
+            size = len - pos; /* the last box runs to the end of the file */
         }
         if (size < header || size > len - pos) break;
 
