@@ -1362,6 +1362,30 @@ def run_info_and_chapters(t, d, have_video):
     open(os.path.join(d, "open_mdat.m4a"), "wb").write(buf)
     out = t.faam_run(["dump", "open_mdat.m4a"], d).stdout.decode()
     check(f"[mdat] size={end - start + 8} offset={start - 8}" in out, "dump lists an mdat of size 0:\n" + out)
+    # the child boxes of QuickTime v1/v2 sound entries and of avc1 entries sit at
+    # version-dependent offsets; our muxer writes only v0, so grow the entry the
+    # way those entries do and pin the offsets dump expects
+    for label, etype, version, extra in (("qt v1", "mp4a", 1, 16), ("qt v2", "mp4a", 2, 36), ("avc1", "avc1", 0, 50)):
+        offs = {}
+        for m in re.finditer(r"\[(\w{4})\] size=(\d+) offset=(\d+)",
+                             t.faam_run(["dump", "lc_faam.m4a"], d).stdout.decode()):
+            offs.setdefault(m.group(1), (int(m.group(2)), int(m.group(3))))
+        buf = bytearray(read(os.path.join(d, "lc_faam.m4a")))
+        buf[offs["esds"][1]:offs["esds"][1]] = bytes(extra)
+        entry = offs["mp4a"][1]
+        if version:
+            struct.pack_into(">H", buf, entry + 16, version)
+        if etype != "mp4a":
+            buf[entry + 4:entry + 8] = etype.encode()
+        for typ in (etype, "stsd", "stbl", "minf", "mdia", "trak", "moov"):
+            size, off = offs["mp4a"] if typ == etype else offs[typ]
+            struct.pack_into(">I", buf, off, size + extra)
+        name = f"qt{extra}.m4a"
+        open(os.path.join(d, name), "wb").write(bytes(buf))
+        out = t.faam_run(["dump", name], d).stdout.decode()
+        check(f"[{etype}] size={offs['mp4a'][0] + extra} offset={entry}" in out and
+              f"[esds] size={offs['esds'][0]} offset={entry + 8 + (78 if etype == 'avc1' else 28 + extra)}" in out,
+              f"dump lists the esds of a {label} entry at its version-dependent offset:\n" + out)
 
     # info names the real brand and object type
     def info_line(name, prefix):
